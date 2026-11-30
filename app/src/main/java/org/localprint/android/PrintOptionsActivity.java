@@ -53,13 +53,17 @@ public final class PrintOptionsActivity extends Activity {
         paperLabel=label("Fixed mode uses the selected page length with no added feed.",15);
         root=Ui.card(screen,"Page separation");
         label("Pause between pages",16);
-        pagePause=new Ui.Choice(this,"No additional pause","5 seconds","10 seconds","15 seconds","20 seconds","30 seconds");
+        pagePause=new Ui.Choice(this,"No additional pause","5 seconds","10 seconds","15 seconds","20 seconds","30 seconds","Wait for confirmation");
         Ui.add(root,pagePause,6);
-        label("Allows time to tear off each page before printing the next. Also applies between copies.",14);
+        label("Allows time to tear off each page before printing the next. Also applies between copies. Manual confirmation uses a notification.",14);
+        Ui.button(root,"Enable print notifications",false).setOnClickListener(v->PrintNotifications.request(this));
         root=screen;
         remember=new CheckBox(this);remember.setText("Remember these settings for future prints");remember.setTextColor(Ui.TEXT);remember.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));remember.setChecked(defaults);remember.setVisibility(defaults?View.GONE:View.VISIBLE);Ui.add(root,remember,8);
         Button save=Ui.button(root,defaults?"Save defaults":"Apply to this print",true);
         save.setOnClickListener(v->{
+            if(PrintOptions.PAGE_PAUSES[pagePause.getSelectedItemPosition()]==-1&&!PrintNotifications.canConfirm(this)){
+                Toast.makeText(this,"Allow page confirmation notifications before saving this mode.",Toast.LENGTH_LONG).show();PrintNotifications.request(this);return;
+            }
             int rollWidth=WIDTHS[loadedWidth.getSelectedItemPosition()];
             if(rollWidth==0){
                 try{
