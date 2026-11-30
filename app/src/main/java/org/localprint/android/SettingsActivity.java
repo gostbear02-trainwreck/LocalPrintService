@@ -46,18 +46,6 @@ public class SettingsActivity extends Activity {
         advanced.setOnClickListener(v->showBluetoothSettings());
         Button discovery=new Button(this);discovery.setText("View printer discovery log");root.addView(discovery);
         discovery.setOnClickListener(v->showDiscoveryLog());
-        root.addView(text("Optional custom paper length (50–500 mm)",18));
-        EditText custom=new EditText(this);custom.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        custom.setHint("Blank = disabled");int saved=Prefs.of(this).getInt("customLength",0);
-        if(saved>0)custom.setText(String.valueOf(saved));root.addView(custom);
-        Button saveLength=new Button(this);saveLength.setText("Save custom paper length");root.addView(saveLength);
-        saveLength.setOnClickListener(v->{
-            try{String s=custom.getText().toString().trim();int n=s.isEmpty()?0:Integer.parseInt(s);
-                if(n!=0&&(n<50||n>500)){custom.setError("Enter 50–500 mm, or blank");return;}
-                Prefs.of(this).edit().putInt("customLength",n).apply();Toast.makeText(this,"Saved",Toast.LENGTH_SHORT).show();
-            }catch(NumberFormatException e){custom.setError("Invalid length");}
-        });
-        root.addView(text("Fixed mode prints the native page size without extra feed. Continuous mode trims blank bottom rows. The printer will connect automatically when you print. Physical completion is not yet verified by the driver.",16));
         Button done=new Button(this);done.setText("Done");root.addView(done);done.setOnClickListener(v->finish());
     }
     private void showDiscoveryLog(){
