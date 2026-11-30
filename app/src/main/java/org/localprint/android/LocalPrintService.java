@@ -114,7 +114,7 @@ public final class LocalPrintService extends PrintService {
             String failure=null;boolean sent=false,transmissionStarted=false;
             File temporary=null;
             String stage="Receiving PDF";
-            try(PdA4Transport transport=new PdA4Transport(this,cancel)){
+            try{
                 // PrintDocument.getData() may return a pipe, not a seekable
                 // file. PdfRenderer requires random access. Spool locally
                 // using a bounded buffer; never store documents externally.
@@ -146,7 +146,7 @@ public final class LocalPrintService extends PrintService {
                     if(cancel.get())throw new IOException("Cancelled");
                     stage="Connecting to printer";
                     DiscoveryLog.add(this,"Connecting via Bluetooth");
-                    transport.connect(address,packetSize);
+                    try(PdA4Transport transport=connectForPrint(address,packetSize,cancel)){
                     DiscoveryLog.add(this,"Printer verified; MTU "+transport.mtu()+"; packet "+packetSize+" bytes / "+packetDelay+" ms");
                     for(int copy=0;copy<copies;copy++){
                         for(int p=0;p<pages;p++){
@@ -165,6 +165,7 @@ public final class LocalPrintService extends PrintService {
                             DiscoveryLog.add(this,"Page "+(p+1)+" transmission finished");
                         }
                     }
+                    }
                     sent=true;
                     DiscoveryLog.add(this,"All print data transmitted");
                 }
@@ -177,6 +178,29 @@ public final class LocalPrintService extends PrintService {
             final String error=failure;final boolean success=sent,possiblyPartial=transmissionStarted;
             main.post(()->{pending.remove(id);if(cancel.get()){if(!job.isCancelled())job.cancel();}else if(success){if(job.isStarted()){job.setProgress(1f);job.complete();}}else if(job.isStarted()){job.fail(error+(possiblyPartial?". Check for partial output; power-cycle before retrying.":"."));}});
         });
+    }
+    private PdA4Transport connectForPrint(String address,int packetSize,AtomicBoolean cancel)throws Exception{
+        PdA4Transport transport=new PdA4Transport(this,cancel);
+        try{
+            transport.connect(address,packetSize);
+            if(Prefs.batteryWarnings(this)){
+                try{
+                    PdA4Transport.BatteryReading reading=transport.checkBatteryForPrint();
+                    if(reading.percent()>=0&&reading.percent()<=Prefs.batteryThreshold(this)){
+                        String warning=reading.verified()?"Printer battery low: "+reading.percent()+"%. Printing will continue.":"Possible low printer battery: "+reading.percent()+"% (experimental).";
+                        DiscoveryLog.add(this,"Battery warning: "+warning);
+                        main.post(()->{if(!cancel.get())android.widget.Toast.makeText(getApplicationContext(),warning,android.widget.Toast.LENGTH_LONG).show();});
+                    }else if(reading.percent()>=0)DiscoveryLog.add(this,"Battery above warning threshold");
+                }catch(Exception e){
+                    if(cancel.get())throw e;
+                    DiscoveryLog.add(this,"Pre-print battery check failed: "+e.getMessage()+"; reconnecting without battery query");
+                    transport.close();
+                    transport=new PdA4Transport(this,cancel);
+                    transport.connect(address,packetSize);
+                }
+            }else DiscoveryLog.add(this,"Pre-print battery monitoring disabled");
+            return transport;
+        }catch(Exception e){transport.close();throw e;}
     }
     @Override protected void onRequestCancelPrintJob(PrintJob job){AtomicBoolean c=pending.get(job.getId());if(c!=null)c.set(true);else job.cancel();}
     @Override protected void onDisconnected(){DiscoveryLog.add(this,"Print service disconnected");for(AtomicBoolean c:pending.values())c.set(true);super.onDisconnected();}
