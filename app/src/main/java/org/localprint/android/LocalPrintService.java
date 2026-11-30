@@ -14,6 +14,8 @@ import android.printservice.PrintJob;
 import android.printservice.PrintService;
 import android.printservice.PrinterDiscoverySession;
 import java.io.IOException;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -109,36 +111,74 @@ public final class LocalPrintService extends PrintService {
         if(fd==null){job.fail("Could not read print document");return;}
         pending.put(id,cancel);
         worker.execute(()->{
-            String failure=null;boolean sent=false;
+            String failure=null;boolean sent=false,transmissionStarted=false;
+            File temporary=null;
+            String stage="Receiving PDF";
             try(PdA4Transport transport=new PdA4Transport(this,cancel)){
+                // PrintDocument.getData() may return a pipe, not a seekable
+                // file. PdfRenderer requires random access. Spool locally
+                // using a bounded buffer; never store documents externally.
+                try(ParcelFileDescriptor.AutoCloseInputStream input=new ParcelFileDescriptor.AutoCloseInputStream(fd)){
+                    if(cancel.get())throw new IOException("Cancelled");
+                    temporary=File.createTempFile("print-job-", ".pdf", getCacheDir());
+                    try(FileOutputStream out=new FileOutputStream(temporary)){
+                        byte[] buffer=new byte[65536];
+                        int n;
+                        while((n=input.read(buffer))!=-1){
+                            if(cancel.get())throw new IOException("Cancelled");
+                            out.write(buffer,0,n);
+                        }
+                    }
+                }
+                DiscoveryLog.add(this,"PDF received: "+temporary.length()+" bytes");
                 if(cancel.get())throw new IOException("Cancelled");
+                stage="Opening PDF";
+                ParcelFileDescriptor seekable=ParcelFileDescriptor.open(temporary,ParcelFileDescriptor.MODE_READ_ONLY);
+                // On Android/Linux, an open file descriptor remains readable
+                // after unlink. Remove the pathname as soon as possible.
+                if(temporary.delete())temporary=null;
                 PdfRenderer renderer;
-                try{renderer=new PdfRenderer(fd);}catch(Exception e){try{fd.close();}catch(Exception ignored){}throw e;}
+                try{renderer=new PdfRenderer(seekable);}catch(Exception e){try{seekable.close();}catch(Exception ignored){}throw e;}
                 try(renderer){
                     int pages=renderer.getPageCount();
                     if(pages==0)throw new IOException("Empty PDF");
+                    DiscoveryLog.add(this,"PDF opened: "+pages+" page(s)");
                     if(cancel.get())throw new IOException("Cancelled");
+                    stage="Connecting to printer";
+                    DiscoveryLog.add(this,"Connecting via Bluetooth");
                     transport.connect(address,packetSize);
+                    DiscoveryLog.add(this,"Printer verified; MTU "+transport.mtu()+"; packet "+packetSize+" bytes / "+packetDelay+" ms");
                     for(int copy=0;copy<copies;copy++){
                         for(int p=0;p<pages;p++){
                             if(cancel.get())throw new IOException("Cancelled");
+                            stage="Rendering page "+(p+1);
                             byte[] raster;
                             try(PdfRenderer.Page page=renderer.openPage(p)){raster=PdA4Raster.page(page,width,height,options);}
+                            DiscoveryLog.add(this,"Page "+(p+1)+" rendered: "+raster.length+" raster bytes");
                             final int done=copy*pages+p,total=pages*copies;
+                            stage="Transmitting page "+(p+1);
+                            transmissionStarted=true;
+                            DiscoveryLog.add(this,stage);
                             transport.print(raster,options.density(),packetSize,packetDelay,percent->main.post(()->{
                                 if(!cancel.get()&&job.isStarted())job.setProgress(Math.min(0.99f,(done+percent/100f)/total));
                             }));
+                            DiscoveryLog.add(this,"Page "+(p+1)+" transmission finished");
                         }
                     }
                     sent=true;
+                    DiscoveryLog.add(this,"All print data transmitted");
                 }
-            }catch(Exception e){failure=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
-            finally{try{fd.close();}catch(Exception ignored){}}
-            final String error=failure;final boolean success=sent;
-            main.post(()->{pending.remove(id);if(cancel.get()){if(!job.isCancelled())job.cancel();}else if(success){if(job.isStarted()){job.setProgress(1f);job.complete();}}else if(job.isStarted()){job.fail("Print not confirmed: "+error+". Check printer; power-cycle before retrying.");}});
+            }catch(Exception e){
+                failure=stage+": "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());
+                DiscoveryLog.add(this,"Print failed: "+failure);
+            }finally{
+                if(temporary!=null&&!temporary.delete())DiscoveryLog.add(this,"Temporary cache cleanup deferred");
+            }
+            final String error=failure;final boolean success=sent,possiblyPartial=transmissionStarted;
+            main.post(()->{pending.remove(id);if(cancel.get()){if(!job.isCancelled())job.cancel();}else if(success){if(job.isStarted()){job.setProgress(1f);job.complete();}}else if(job.isStarted()){job.fail(error+(possiblyPartial?". Check for partial output; power-cycle before retrying.":"."));}});
         });
     }
     @Override protected void onRequestCancelPrintJob(PrintJob job){AtomicBoolean c=pending.get(job.getId());if(c!=null)c.set(true);else job.cancel();}
-    @Override protected void onDisconnected(){for(AtomicBoolean c:pending.values())c.set(true);super.onDisconnected();}
+    @Override protected void onDisconnected(){DiscoveryLog.add(this,"Print service disconnected");for(AtomicBoolean c:pending.values())c.set(true);super.onDisconnected();}
     @Override public void onDestroy(){for(AtomicBoolean c:pending.values())c.set(true);worker.shutdown();super.onDestroy();}
 }
