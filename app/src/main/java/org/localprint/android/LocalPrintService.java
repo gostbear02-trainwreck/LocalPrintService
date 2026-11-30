@@ -192,9 +192,8 @@ public final class LocalPrintService extends PrintService {
         });
     }
     private PdA4Transport connectForPrint(String address,int packetSize,AtomicBoolean cancel)throws Exception{
-        PdA4Transport transport=new PdA4Transport(this,cancel);
+        PdA4Transport transport=PdA4Transport.open(this,cancel,address,packetSize);
         try{
-            transport.connect(address,packetSize);
             if(Prefs.batteryWarnings(this)){
                 try{
                     PdA4Transport.BatteryReading reading=transport.checkBatteryForPrint();
@@ -207,8 +206,7 @@ public final class LocalPrintService extends PrintService {
                     if(cancel.get())throw e;
                     DiscoveryLog.add(this,"Pre-print battery check failed: "+e.getMessage()+"; reconnecting without battery query");
                     transport.close();
-                    transport=new PdA4Transport(this,cancel);
-                    transport.connect(address,packetSize);
+                    transport=PdA4Transport.open(this,cancel,address,packetSize);
                 }
             }else DiscoveryLog.add(this,"Pre-print battery monitoring disabled");
             int status;
@@ -218,8 +216,7 @@ public final class LocalPrintService extends PrintService {
                 if(cancel.get())throw e;
                 DiscoveryLog.add(this,"Pre-print status query failed: "+e.getMessage()+"; reconnecting without query");
                 transport.close();
-                transport=new PdA4Transport(this,cancel);
-                transport.connect(address,packetSize);
+                transport=PdA4Transport.open(this,cancel,address,packetSize);
                 status=-1;
             }
             // A confirmed hardware fault is different from a user-configured
