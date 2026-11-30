@@ -24,6 +24,9 @@ final class PdA4Transport implements AutoCloseable {
     private volatile boolean recordingDiagnostics;
     private volatile BluetoothGatt gatt;
     private volatile boolean disconnected;
+    private volatile int disconnectStatus=-1;
+    private final java.util.concurrent.CountDownLatch disconnectedLatch=new java.util.concurrent.CountDownLatch(1);
+    private static volatile long lastClosedAt;
     private static final AtomicBoolean BUSY=new AtomicBoolean();
     private boolean ownsConnection;
     private volatile int battery=-1;
@@ -35,7 +38,10 @@ final class PdA4Transport implements AutoCloseable {
     private final BluetoothGattCallback callback=new BluetoothGattCallback(){
         @Override public void onConnectionStateChange(BluetoothGatt g,int status,int state){
             if(state==BluetoothProfile.STATE_CONNECTED&&status==BluetoothGatt.GATT_SUCCESS)events.offer(new Event("connect",status,0));
-            else if(state==BluetoothProfile.STATE_DISCONNECTED||status!=BluetoothGatt.GATT_SUCCESS){disconnected=true;events.offer(new Event("disconnect",status,0));}
+            else if(state==BluetoothProfile.STATE_DISCONNECTED||status!=BluetoothGatt.GATT_SUCCESS){
+                disconnectStatus=status;disconnected=true;disconnectedLatch.countDown();events.offer(new Event("disconnect",status,0));
+                DiscoveryLog.add(context,"BLE disconnected; GATT status "+status+", state "+state);
+            }
         }
         @Override public void onServicesDiscovered(BluetoothGatt g,int status){events.offer(new Event("services",status,0));}
         @Override public void onMtuChanged(BluetoothGatt g,int mtu,int status){events.offer(new Event("mtu",status,mtu));}
@@ -60,14 +66,38 @@ final class PdA4Transport implements AutoCloseable {
     };
     private void check() throws IOException {
         if(cancelled.get()||Thread.currentThread().isInterrupted())throw new IOException("Cancelled");
-        if(disconnected)throw new IOException("Printer disconnected");
+        if(disconnected)throw new IOException("Printer disconnected (GATT "+disconnectStatus+")");
     }
     private Event await(String kind,long ms)throws Exception{
         long end=SystemClock.elapsedRealtime()+ms;
-        while(SystemClock.elapsedRealtime()<end){check();Event e=events.poll(100,TimeUnit.MILLISECONDS);if(e==null)continue;if(e.kind().equals("disconnect"))throw new IOException("Printer disconnected");if(!e.kind().equals(kind))continue;if(e.status()!=BluetoothGatt.GATT_SUCCESS)throw new IOException(kind+" failed ("+e.status()+")");return e;}
+        while(SystemClock.elapsedRealtime()<end){check();Event e=events.poll(100,TimeUnit.MILLISECONDS);if(e==null)continue;if(e.kind().equals("disconnect"))throw new IOException("Printer disconnected (GATT "+e.status()+")");if(!e.kind().equals(kind))continue;if(e.status()!=BluetoothGatt.GATT_SUCCESS)throw new IOException(kind+" failed ("+e.status()+")");return e;}
         throw new IOException(kind+" timed out");
     }
-    void connect(String address,int packetSize)throws Exception{
+    /** Retry only transient connection setup errors, before any raster is sent. */
+    static PdA4Transport open(Context context,AtomicBoolean cancel,String address,int packetSize)throws Exception{
+        for(int attempt=1;;attempt++){
+            PdA4Transport transport=new PdA4Transport(context,cancel);
+            try{
+                DiscoveryLog.add(context,"BLE connection attempt "+attempt+" of 3");
+                transport.connect(address,packetSize);
+                return transport;
+            }catch(Exception e){
+                transport.close();
+                String reason=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
+                boolean transientFailure=reason.startsWith("Printer disconnected")||reason.equals("connect timed out")
+                    ||reason.equals("mtu timed out")||reason.startsWith("mtu failed")||reason.equals("Could not request Bluetooth MTU")
+                    ||reason.equals("services timed out")||reason.startsWith("services failed")||reason.equals("Could not open BLE connection");
+                DiscoveryLog.add(context,"BLE attempt "+attempt+" failed: "+reason);
+                if(cancel.get()||Thread.currentThread().isInterrupted()||!transientFailure||attempt>=3)throw e;
+                long end=SystemClock.elapsedRealtime()+1500L*attempt;
+                while(SystemClock.elapsedRealtime()<end){
+                    if(cancel.get()||Thread.currentThread().isInterrupted())throw new IOException("Cancelled");
+                    Thread.sleep(50);
+                }
+            }
+        }
+    }
+    private void connect(String address,int packetSize)throws Exception{
         if(!BUSY.compareAndSet(false,true))throw new IOException("Printer busy with another operation");
         ownsConnection=true;
         if(!Prefs.permitted(context))throw new IOException("Nearby devices permission is required");
@@ -75,15 +105,21 @@ final class PdA4Transport implements AutoCloseable {
         BluetoothAdapter a=m==null?null:m.getAdapter();
         if(a==null||!a.isEnabled())throw new IOException("Turn Bluetooth on");
         check();
+        long remaining=750-(SystemClock.elapsedRealtime()-lastClosedAt);
+        if(remaining>0)delay((int)remaining);
         gatt=a.getRemoteDevice(address).connectGatt(context,false,callback,BluetoothDevice.TRANSPORT_LE);
         if(gatt==null)throw new IOException("Could not open BLE connection");
         await("connect",15000);
+        DiscoveryLog.add(context,"BLE connected; preparing MTU negotiation");
+        delay(250);
         if(!gatt.requestMtu(247))throw new IOException("Could not request Bluetooth MTU");
         int mtu=await("mtu",10000).value();
         negotiatedMtu=mtu;
+        DiscoveryLog.add(context,"BLE negotiated MTU "+mtu);
         if(mtu<packetSize+3)throw new IOException("Bluetooth MTU "+mtu+" is too small for "+packetSize+"-byte packets; adjust transmission settings");
         if(!gatt.discoverServices())throw new IOException("Could not discover services");
         await("services",10000);
+        DiscoveryLog.add(context,"BLE services discovered");
         BluetoothGattService s=gatt.getService(SERVICE);
         if(s==null)throw new IOException("PD-A4 FF00 service unavailable");
         tx=s.getCharacteristic(TX);
@@ -319,5 +355,19 @@ final class PdA4Transport implements AutoCloseable {
         delay(3000);
         progress.accept(100);
     }
-    @Override public void close(){BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}if(ownsConnection){ownsConnection=false;BUSY.set(false);}}
+    @Override public void close(){
+        BluetoothGatt g=gatt;gatt=null;
+        try{
+            if(g!=null){
+                try{
+                    g.disconnect();
+                    // Give Android a chance to finish tearing down the old link
+                    // before releasing our connection lock.
+                    disconnectedLatch.await(1000,TimeUnit.MILLISECONDS);
+                }catch(InterruptedException e){Thread.currentThread().interrupt();}
+                catch(Exception ignored){}
+                finally{try{g.close();}catch(Exception ignored){}lastClosedAt=SystemClock.elapsedRealtime();}
+            }
+        }finally{if(ownsConnection){ownsConnection=false;BUSY.set(false);}}
+    }
 }
