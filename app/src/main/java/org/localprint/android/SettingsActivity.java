@@ -56,6 +56,8 @@ public class SettingsActivity extends Activity {
         warnings.setOnCheckedChangeListener((v,enabled)->{Prefs.of(this).edit().putBoolean("batteryWarnings",enabled).apply();threshold.setEnabled(enabled);thresholdLabel.setAlpha(enabled?1f:0.45f);});
         threshold.onChange(()->Prefs.of(this).edit().putInt("batteryThreshold",10+threshold.getSelectedItemPosition()*5).apply());
         Ui.label(monitoring,"Check once before each print. Vendor readings are experimental; missing readings will not stop printing.",14);
+        Ui.button(monitoring,"Enable print notifications",false).setOnClickListener(v->PrintNotifications.request(this));
+        Ui.label(monitoring,"Optional notifications for low battery and manual page confirmation. No internet access.",14);
         LinearLayout diagnostics=Ui.card(root,"Advanced settings");
         Ui.button(diagnostics,"Advanced Bluetooth settings",false).setOnClickListener(v->showBluetoothSettings());
         Ui.button(diagnostics,"View printer discovery log",false).setOnClickListener(v->showDiscoveryLog());
