@@ -1,9 +1,6 @@
 name: Build experimental APK
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'test-build-*'
 permissions:
   contents: read
 jobs:
@@ -11,6 +8,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: experimental
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -20,9 +19,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle --no-daemon :app:assembleDebug
+      - name: Set build version
+        id: version
+        shell: bash
+        run: |
+          printf -v version '1.0.%02d' "$GITHUB_RUN_NUMBER"
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+      - name: Build debug APK
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Name APK
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/LocalPrintServiceAndroid-${VERSION}.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: LocalPrintServiceAndroid-experimental
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: LocalPrintServiceAndroid-${{ steps.version.outputs.name }}
+          path: dist/*.apk
           if-no-files-found: error
