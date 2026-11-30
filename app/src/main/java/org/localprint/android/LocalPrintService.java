@@ -59,6 +59,7 @@ public final class LocalPrintService extends PrintService {
                     .addMediaSize(PrintAttributes.MediaSize.NA_LETTER,true)
                     .addMediaSize(PrintAttributes.MediaSize.ISO_A4,false)
                     .addMediaSize(PrintAttributes.MediaSize.NA_LEGAL,false)
+                    .addMediaSize(TestPage.MEDIA,false)
                     .addResolution(new PrintAttributes.Resolution("thermal203","203 dpi",203,203),true)
                     .setMinMargins(new PrintAttributes.Margins(0,0,0,0))
                     .setColorModes(PrintAttributes.COLOR_MODE_MONOCHROME,PrintAttributes.COLOR_MODE_MONOCHROME)
@@ -153,7 +154,10 @@ public final class LocalPrintService extends PrintService {
                             if(cancel.get())throw new IOException("Cancelled");
                             stage="Rendering page "+(p+1);
                             byte[] raster;
-                            try(PdfRenderer.Page page=renderer.openPage(p)){raster=PdA4Raster.page(page,width,height,options);}
+                            try(PdfRenderer.Page page=renderer.openPage(p)){
+                                DiscoveryLog.add(this,"PDF page "+(p+1)+": "+page.getWidth()+" × "+page.getHeight()+" pt; Android media "+width+" × "+height+" mils");
+                                raster=PdA4Raster.page(page,width,height,options);
+                            }
                             DiscoveryLog.add(this,"Page "+(p+1)+" rendered: "+raster.length+" raster bytes");
                             final int done=copy*pages+p,total=pages*copies;
                             stage="Transmitting page "+(p+1);
