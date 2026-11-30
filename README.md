@@ -8,6 +8,11 @@ Install a test APK, open Android Settings > Connections > More connection settin
 
 The experimental APK also includes a normal launcher icon which opens the same settings screen. Long-press the icon to access App info or uninstall. Debug APKs are automatically signed by Gradle; builds made with different debug keys cannot update each other in place. Uninstalling clears saved printer and preferences. A persistent release key is deferred until the driver is working.
 
+## Print options and diagnostics
+Android's print menu provides standard paper size, orientation and copies. More options (if exposed by the system print UI) opens job-specific darkness, brightness, contrast, black threshold, document/photo rendering, alignment, fixed page versus fit-to-content and tear margin. Use Remember to save changes as defaults, or set defaults directly from the printer configuration. Document mode defaults to threshold 128 with zero brightness/contrast adjustment; photo mode uses Floyd–Steinberg error diffusion. The system preview may not reflect these adjustments.
+
+Advanced Bluetooth settings in configuration allow packet sizes 64/128/200/244 and delay 5–80 ms; restore returns to 200 bytes / 5 ms. MTU is checked before transmission. Check connection and battery verifies the model and reports negotiated MTU and standard BLE Battery Service level if exposed. Proprietary battery/status commands remain unverified and are not sent. There is no background status polling. Multiple copies currently transmit sequentially without a tear-off pause: use one copy at a time during testing.
+
 ## First hardware test
 Use a one-page sample Letter PDF, one copy. Default darkness is Dark (15), adjustable in settings. The printer is advertised from the saved address; availability is checked on connection. Do not use real customer data until the test build is verified.
 
