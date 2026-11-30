@@ -41,6 +41,13 @@ public class SettingsActivity extends Activity {
         TextView batteryStatus=Ui.label(statusCard,"Battery: not checked",15);
         Button check=Ui.button(statusCard,"Check connection and battery",false);
         check.setOnClickListener(v->checkPrinter(check,batteryStatus));
+        Ui.button(statusCard,"Print test page",false).setOnClickListener(v->{
+            if(Prefs.of(this).getString("address",null)==null||!Prefs.permitted(this)){
+                Toast.makeText(this,"Save a printer and grant Nearby devices permission first.",Toast.LENGTH_LONG).show();return;
+            }
+            try{TestPage.open(this);}catch(Exception e){Toast.makeText(this,"Cannot open print menu: "+e.getMessage(),Toast.LENGTH_LONG).show();}
+        });
+        Ui.label(statusCard,"Short test: choose Short test (8.5 × 2 in) in Android and Automatic in print options, or Fit to content.",14);
         LinearLayout monitoring=Ui.card(root,"Battery monitoring");
         Switch warnings=new Switch(this);warnings.setText("Warn when battery is low");warnings.setTextColor(Ui.TEXT);warnings.setChecked(Prefs.batteryWarnings(this));Ui.add(monitoring,warnings,8);
         TextView thresholdLabel=Ui.label(monitoring,"Low battery warning threshold",16);
