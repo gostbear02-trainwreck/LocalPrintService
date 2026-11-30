@@ -11,8 +11,8 @@ This experimental repository also documents the printer's observed BLE GATT prot
 | Item | Tested or implemented value |
 | --- | --- |
 | Printer model query | ASCII `PD-A4` |
-| Tested device model | `PD-A4_XXXX` |
-| BLE advertised name example | `PD-A4_XXXX_BLE` (suffix varies by unit) |
+| Device model pattern | `PD-A4_XXXX` |
+| BLE advertised name pattern | `PD-A4_XXXX_BLE` (suffix varies by unit) |
 | Tested firmware | `V3.1.0_YCK` |
 | Retail identification | Gloryang/Jadens portable thermal printer, Amazon ASIN B0CYP944DP (tested purchase identification) |
 | Print technology | Monochrome direct thermal, continuous roll |
@@ -142,7 +142,7 @@ Loaded roll width is independent of document size. Full width / Letter (216 mm) 
 The tested printer does not expose a usable standard BLE Battery Service (180F / 2A19). The driver tries it first, then the vendor query.
 
 - `10 FF 50 F1` → FF01 two-byte `00 pp`, where pp is an unsigned integer 0–100. Observed `00 64` = 100% when fully charged, and `00 61`, `00 62`, `00 63` during subsequent use (97–99%). Charge-scale accuracy at low charge is still unverified. Conflicting or invalid replies are rejected.
-- `10 FF 70` → seven ASCII fields separated by pipes. Observed format: `PD-A4_XXXX|<classic-address>|<ble-address>|V3.1.0_YCK|<serial>|100|20`. Field 6 (one-based) agrees with the battery percentage. Final field's meaning/units remain unverified; do not assume it is a confirmed shutdown timer.
+- `10 FF 70` → seven ASCII fields separated by pipes. Observed format (unit-specific fields redacted): `PD-A4_XXXX|<classic-address>|<ble-address>|V3.1.0_YCK|<serial>|100|20`. Field 6 (one-based) agrees with the battery percentage. Final field's meaning/units remain unverified; do not assume it is a confirmed shutdown timer.
 - FF03 `01 03` has been seen asynchronously during queries. It is **not** decoded as a battery value or readiness flag.
 
 `10 FF 40` returns a single-byte FF01 bitmask. Bits are interpreted as follows:
