@@ -8,7 +8,7 @@ import android.print.PrintJobInfo;
 record PrintOptions(int density,int brightness,int contrast,int threshold,int photo,int alignment,int continuous,int margin,int paperSize,int customLength,int loadedWidthTenths,int pagePauseSeconds) {
     static final String[] KEYS={"density","brightness","contrast","threshold","photo","alignment","continuousMode","margin","paperSize","customLength","loadedWidthTenths","pagePauseSeconds"};
     static final int[] DEFAULTS={15,0,0,128,0,1,0,5,0,0,2160,10};
-    static final int[] PAGE_PAUSES={0,5,10,15,20,30};
+    static final int[] PAGE_PAUSES={0,5,10,15,20,30,-1};
     static int validPagePause(int seconds){for(int n:PAGE_PAUSES)if(n==seconds)return n;return 10;}
     static int clamp(int n,int min,int max){return Math.max(min,Math.min(max,n));}
     static PrintOptions read(Context c,PrintJobInfo job){
