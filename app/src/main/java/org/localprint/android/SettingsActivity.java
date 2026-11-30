@@ -44,6 +44,8 @@ public class SettingsActivity extends Activity {
         check.setOnClickListener(v->checkPrinter(check,batteryStatus));
         Button advanced=new Button(this);advanced.setText("Advanced Bluetooth settings");root.addView(advanced);
         advanced.setOnClickListener(v->showBluetoothSettings());
+        Button discovery=new Button(this);discovery.setText("View printer discovery log");root.addView(discovery);
+        discovery.setOnClickListener(v->showDiscoveryLog());
         root.addView(text("Optional custom paper length (50–500 mm)",18));
         EditText custom=new EditText(this);custom.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         custom.setHint("Blank = disabled");int saved=Prefs.of(this).getInt("customLength",0);
@@ -57,6 +59,14 @@ public class SettingsActivity extends Activity {
         });
         root.addView(text("Fixed mode prints the native page size without extra feed. Continuous mode trims blank bottom rows. The printer will connect automatically when you print. Physical completion is not yet verified by the driver.",16));
         Button done=new Button(this);done.setText("Done");root.addView(done);done.setOnClickListener(v->finish());
+    }
+    private void showDiscoveryLog(){
+        String history=DiscoveryLog.read(this);
+        String report="Saved printer: "+Prefs.of(this).getString("name","None")+"\nNearby devices permission: "+(Prefs.permitted(this)?"Granted":"Missing")+"\n\n"+(history.isEmpty()?"No discovery events recorded yet.":history);
+        ScrollView scroll=new ScrollView(this);TextView text=text(report,14);text.setTextIsSelectable(true);text.setPadding(24,16,24,16);scroll.addView(text);
+        new AlertDialog.Builder(this).setTitle("Printer discovery log").setView(scroll)
+            .setPositiveButton("Copy",(d,w)->{android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Printer discovery",report));})
+            .setNeutralButton("Clear",(d,w)->DiscoveryLog.clear(this)).setNegativeButton("Close",null).show();
     }
     private void showBluetoothSettings(){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(24,12,24,12);
