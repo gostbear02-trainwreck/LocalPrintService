@@ -96,8 +96,7 @@ public class SettingsActivity extends Activity {
         diagnosticCancel=cancel;int size=Prefs.packetSize(this);
         new Thread(()->{
             String result;
-            try(PdA4Transport transport=new PdA4Transport(getApplicationContext(),cancel)){
-                transport.connect(address,size);
+            try(PdA4Transport transport=PdA4Transport.open(getApplicationContext(),cancel,address,size)){
                 String battery;
                 try{
                     int n=transport.readBattery();
