@@ -122,13 +122,21 @@ final class PdA4Transport implements AutoCloseable {
     }
     /**
      * Read-only vendor queries from the Fichero reference. Deliberately
-     * diagnostic-only until we have verified the PD-A4 response format.
+     * experimental until we have verified the PD-A4 response format.
      * Never interleave these commands with raster transmission.
      */
     String probeVendorStatus()throws Exception{
         StringBuilder report=new StringBuilder();
         recordingDiagnostics=true;
         try{
+            subscribeExtraDiagnostics();
+            probe("Battery",new byte[]{0x10,(byte)0xff,0x50,(byte)0xf1},report);
+            probe("Status",new byte[]{0x10,(byte)0xff,0x40},report);
+            probe("Device info",new byte[]{0x10,(byte)0xff,0x70},report);
+            return report.toString().trim();
+        }finally{recordingDiagnostics=false;diagnosticReplies.clear();notifications.clear();}
+    }
+    private void subscribeExtraDiagnostics()throws Exception{
             BluetoothGattService service=gatt.getService(SERVICE);
             BluetoothGattCharacteristic extra=service==null?null:service.getCharacteristic(EXTRA_RX);
             if(extra!=null){
@@ -144,15 +152,47 @@ final class PdA4Transport implements AutoCloseable {
                     }
                     await("descriptor",5000);
                     DiscoveryLog.add(context,"Diagnostics: FF03 subscribed");
-                }catch(Exception e){DiscoveryLog.add(context,"Diagnostics: FF03 unavailable ("+e.getMessage()+")");check();}
+                }catch(Exception e){DiscoveryLog.add(context,"Diagnostics: FF03 unavailable ("+e.getMessage()+")");check();if(e.getMessage()!=null&&e.getMessage().contains("timed out"))throw e;}
             }else DiscoveryLog.add(context,"Diagnostics: FF03 not exposed");
-            probe("Battery",new byte[]{0x10,(byte)0xff,0x50,(byte)0xf1},report);
-            probe("Status",new byte[]{0x10,(byte)0xff,0x40},report);
-            probe("Device info",new byte[]{0x10,(byte)0xff,0x70},report);
-            return report.toString().trim();
+
+    }
+    record BatteryReading(int percent,boolean verified){}
+    /** Only called before raster transmission; a timeout is not a print failure. */
+    BatteryReading checkBatteryForPrint()throws Exception{
+        int standard=readBattery();
+        if(standard>=0){
+            DiscoveryLog.add(context,"Pre-print battery: "+standard+"% (standard Bluetooth)");
+            return new BatteryReading(standard,true);
+        }
+        DiscoveryLog.add(context,"Pre-print battery: standard service unavailable; testing vendor query");
+        recordingDiagnostics=true;
+        try{
+            subscribeExtraDiagnostics();
+            java.util.List<DiagnosticReply> replies=probe("Battery",new byte[]{0x10,(byte)0xff,0x50,(byte)0xf1},new StringBuilder());
+            int candidate=-1;boolean ambiguous=false;
+            for(DiagnosticReply reply:replies){
+                byte[] d=reply.bytes();
+                // Accept only a recognizable battery command header followed by
+                // one value. Fichero's generic last-byte rule alone is not enough.
+                boolean matched=(d.length==5&&d[0]==0x10&&(d[1]&255)==0xff&&d[2]==0x50&&(d[3]&255)==0xf1)
+                    ||(d.length==3&&d[0]==0x50&&(d[1]&255)==0xf1)
+                    ||(d.length==2&&(d[0]&255)==0xf1);
+                if(!matched)continue;
+                int n=d[d.length-1]&255;
+                if(n>100){ambiguous=true;continue;}
+                if(candidate>=0&&candidate!=n)ambiguous=true;
+                candidate=n;
+            }
+            if(candidate>=0&&!ambiguous){
+                DiscoveryLog.add(context,"Pre-print battery: tentative vendor value "+candidate+"%; PD-A4 scale not verified");
+                return new BatteryReading(candidate,false);
+            }
+            DiscoveryLog.add(context,"Pre-print battery: unavailable or ambiguous; raw replies retained");
+            return new BatteryReading(-1,false);
         }finally{recordingDiagnostics=false;diagnosticReplies.clear();notifications.clear();}
     }
-    private void probe(String name,byte[] command,StringBuilder report)throws Exception{
+    private java.util.List<DiagnosticReply> probe(String name,byte[] command,StringBuilder report)throws Exception{
+        java.util.List<DiagnosticReply> replies=new java.util.ArrayList<>();
         delay(250);diagnosticReplies.clear();notifications.clear();
         DiscoveryLog.add(context,"TX "+name+": "+hex(command));
         write(command);
@@ -163,13 +203,15 @@ final class PdA4Transport implements AutoCloseable {
             DiagnosticReply reply=diagnosticReplies.poll(100,TimeUnit.MILLISECONDS);
             if(reply==null)continue;
             if(count++>=8)continue;
+            replies.add(reply);
             String line="RX "+reply.channel()+" "+name+": "+hex(reply.bytes());
             DiscoveryLog.add(context,line);report.append(line).append('\n');
         }
         if(count==0){
             String line=name+": no response";
             DiscoveryLog.add(context,line);report.append(line).append('\n');
-        }else if(count>8)DiscoveryLog.add(context,name+": additional responses omitted");
+        }else if(count>8){DiscoveryLog.add(context,name+": additional responses omitted");replies.clear();}
+        return replies;
     }
     private static String hex(byte[] data){
         StringBuilder out=new StringBuilder();int n=Math.min(data.length,128);
