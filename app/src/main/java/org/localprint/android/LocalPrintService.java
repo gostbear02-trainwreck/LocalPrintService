@@ -28,37 +28,70 @@ public final class LocalPrintService extends PrintService {
     private final Map<PrintJobId,AtomicBoolean> pending=new HashMap<>();
     @Override protected PrinterDiscoverySession onCreatePrinterDiscoverySession(){return new SavedPrinterSession();}
     private final class SavedPrinterSession extends PrinterDiscoverySession {
-        private PrinterId published;
-        private boolean discovering;
-        private final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->{if(discovering)publish();};
-        private void publish(){
-            String address=Prefs.of(LocalPrintService.this).getString("address",null);
-            PrinterId id=address==null||!Prefs.permitted(LocalPrintService.this)?null:generatePrinterId(address);
-            if(published!=null&&!published.equals(id)){removePrinters(Collections.singletonList(published));published=null;}
-            if(id==null)return;
-            PrinterCapabilitiesInfo.Builder caps=new PrinterCapabilitiesInfo.Builder(id)
-                .addMediaSize(PrintAttributes.MediaSize.NA_LETTER,true)
-                .addMediaSize(PrintAttributes.MediaSize.ISO_A4,false)
-                .addMediaSize(PrintAttributes.MediaSize.NA_LEGAL,false)
-                .addResolution(new PrintAttributes.Resolution("thermal203","203 dpi",203,203),true)
-                .setMinMargins(new PrintAttributes.Margins(0,0,0,0))
-                .setColorModes(PrintAttributes.COLOR_MODE_MONOCHROME,PrintAttributes.COLOR_MODE_MONOCHROME)
-                .setDuplexModes(PrintAttributes.DUPLEX_MODE_NONE,PrintAttributes.DUPLEX_MODE_NONE);
-            int custom=Prefs.of(LocalPrintService.this).getInt("customLength",0);
-            if(custom>=50&&custom<=500)caps.addMediaSize(new PrintAttributes.MediaSize("custom-roll","Custom roll "+custom+" mm",8500,(int)Math.round(custom/25.4*1000)),false);
-            PrinterInfo info=new PrinterInfo.Builder(id,"Local PD-A4",PrinterInfo.STATUS_IDLE)
-                .setDescription("Saved Bluetooth printer • connects when printing")
-                .setCapabilities(caps.build()).build();
-            addPrinters(Collections.singletonList(info));published=id;
+        private PrinterInfo published;
+        private boolean destroyed;
+        private boolean listening;
+        private final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->{
+            // Ignore unrelated defaults, diagnostics and connection settings.
+            if("address".equals(k)||"name".equals(k)||"customLength".equals(k)){
+                main.post(()->{if(!destroyed)publish("configuration changed");});
+            }
+        };
+        private void note(String s){DiscoveryLog.add(LocalPrintService.this,s);}
+        private void listen(){
+            if(!listening){Prefs.of(LocalPrintService.this).registerOnSharedPreferenceChangeListener(listener);listening=true;}
         }
-        @Override public void onStartPrinterDiscovery(List<PrinterId> priorities){discovering=true;Prefs.of(LocalPrintService.this).registerOnSharedPreferenceChangeListener(listener);publish();}
-        @Override public void onStopPrinterDiscovery(){discovering=false;Prefs.of(LocalPrintService.this).unregisterOnSharedPreferenceChangeListener(listener);}
-        @Override public void onValidatePrinters(List<PrinterId> ids){publish();}
-        @Override public void onStartPrinterStateTracking(PrinterId id){publish();}
-        @Override public void onStopPrinterStateTracking(PrinterId id){}
-        @Override public void onDestroy(){onStopPrinterDiscovery();}
+        private void publish(String reason){
+            if(destroyed)return;
+            try{
+                String address=Prefs.of(LocalPrintService.this).getString("address",null);
+                if(address==null||address.isEmpty()){
+                    if(published!=null){removePrinters(Collections.singletonList(published.getId()));published=null;}
+                    note(reason+": no saved printer; open plugin settings and add one");return;
+                }
+                // The print framework requires a stable printer identity and
+                // capabilities throughout a discovery session. BLE permission and
+                // connection checks belong to the actual connection/print stage.
+                PrinterId id=generatePrinterId(address);
+                PrinterCapabilitiesInfo.Builder caps=new PrinterCapabilitiesInfo.Builder(id)
+                    .addMediaSize(PrintAttributes.MediaSize.NA_LETTER,true)
+                    .addMediaSize(PrintAttributes.MediaSize.ISO_A4,false)
+                    .addMediaSize(PrintAttributes.MediaSize.NA_LEGAL,false)
+                    .addResolution(new PrintAttributes.Resolution("thermal203","203 dpi",203,203),true)
+                    .setMinMargins(new PrintAttributes.Margins(0,0,0,0))
+                    .setColorModes(PrintAttributes.COLOR_MODE_MONOCHROME,PrintAttributes.COLOR_MODE_MONOCHROME)
+                    .setDuplexModes(PrintAttributes.DUPLEX_MODE_NONE,PrintAttributes.DUPLEX_MODE_NONE);
+                int custom=Prefs.of(LocalPrintService.this).getInt("customLength",0);
+                if(custom>=50&&custom<=500)caps.addMediaSize(new PrintAttributes.MediaSize("custom-roll","Custom roll "+custom+" mm",8500,(int)Math.round(custom/25.4*1000)),false);
+                PrinterInfo info=new PrinterInfo.Builder(id,"Local PD-A4",PrinterInfo.STATUS_IDLE)
+                    .setDescription("Saved Bluetooth printer • connects when printing")
+                    .setCapabilities(caps.build()).build();
+                if(published!=null&&!published.getId().equals(id)){
+                    removePrinters(Collections.singletonList(published.getId()));published=null;
+                }
+                if(!info.equals(published)){
+                    addPrinters(Collections.singletonList(info));published=info;
+                    note(reason+": registered PD-A4 with page sizes and 203 dpi");
+                }else note(reason+": keeping existing PD-A4 registration");
+                if(!Prefs.permitted(LocalPrintService.this))note("Nearby devices permission missing; connection will require permission");
+            }catch(RuntimeException e){
+                note(reason+": discovery error "+e.getClass().getSimpleName()+": "+e.getMessage());
+                android.util.Log.e("LocalPrintDiscovery","Printer registration failed",e);
+            }
+        }
+        @Override public void onStartPrinterDiscovery(List<PrinterId> priorities){listen();publish("start discovery");}
+        @Override public void onStopPrinterDiscovery(){note("stop discovery; retaining printer");}
+        @Override public void onValidatePrinters(List<PrinterId> ids){listen();publish("validate printer");}
+        @Override public void onStartPrinterStateTracking(PrinterId id){listen();publish("start tracking");}
+        @Override public void onStopPrinterStateTracking(PrinterId id){note("stop tracking");}
+        @Override public void onDestroy(){
+            destroyed=true;
+            if(listening)Prefs.of(LocalPrintService.this).unregisterOnSharedPreferenceChangeListener(listener);
+            listening=false;note("discovery session closed");
+        }
     }
     @Override protected void onPrintJobQueued(PrintJob job){
+        DiscoveryLog.add(this,"Print job queued");
         PrintJobId id=job.getId();
         if(pending.containsKey(id))return;
         String address=Prefs.of(this).getString("address",null);
