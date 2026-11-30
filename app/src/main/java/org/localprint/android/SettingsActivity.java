@@ -19,6 +19,7 @@ public class SettingsActivity extends Activity {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private BluetoothLeScanner scanner;
     private boolean scanning;
+    private java.util.concurrent.atomic.AtomicBoolean diagnosticCancel;
     private final HashSet<String> seen=new HashSet<>();
     private final Runnable stopTask=()->stopScan("Scan finished. Choose your printer above.");
 
@@ -35,22 +36,14 @@ public class SettingsActivity extends Activity {
         results=new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL); root.addView(results);
         Button forget=new Button(this); forget.setText("Forget saved printer"); root.addView(forget);
         forget.setOnClickListener(v->{stopScan(""); Prefs.of(this).edit().remove("address").remove("name").apply(); status.setText(savedLabel());});
-        root.addView(text("Print darkness",18));
-        Spinner darkness=new Spinner(this); ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Light","Medium","Dark"});
-        darkness.setAdapter(a); darkness.setSelection(Prefs.density(this)/5-1); root.addView(darkness);
-        darkness.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-            public void onItemSelected(AdapterView<?> p,View v,int position,long id){Prefs.of(SettingsActivity.this).edit().putInt("density",(position+1)*5).apply();}
-            public void onNothingSelected(AdapterView<?> p){}
-        });
-        Switch continuous=new Switch(this); continuous.setText("Fit to content (trim blank bottom)");
-        continuous.setChecked(Prefs.of(this).getBoolean("continuous",false)); root.addView(continuous);
-        continuous.setOnCheckedChangeListener((v,b)->Prefs.of(this).edit().putBoolean("continuous",b).apply());
-        TextView margin=text("Continuous-mode tear-off margin: "+Prefs.margin(this)+" mm",16);root.addView(margin);
-        SeekBar sb=new SeekBar(this);sb.setMax(30);sb.setProgress(Prefs.margin(this));root.addView(sb);
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar bar,int n,boolean user){margin.setText("Continuous-mode tear-off margin: "+n+" mm");if(user)Prefs.of(SettingsActivity.this).edit().putInt("margin",n).apply();}
-            public void onStartTrackingTouch(SeekBar bar){} public void onStopTrackingTouch(SeekBar bar){}
-        });
+        Button printDefaults=new Button(this);printDefaults.setText("Default print options");root.addView(printDefaults);
+        printDefaults.setOnClickListener(v->startActivity(new android.content.Intent(this,PrintOptionsActivity.class)));
+        root.addView(text("Printer status",18));
+        TextView batteryStatus=text("Battery: not checked",16);root.addView(batteryStatus);
+        Button check=new Button(this);check.setText("Check connection and battery");root.addView(check);
+        check.setOnClickListener(v->checkPrinter(check,batteryStatus));
+        Button advanced=new Button(this);advanced.setText("Advanced Bluetooth settings");root.addView(advanced);
+        advanced.setOnClickListener(v->showBluetoothSettings());
         root.addView(text("Optional custom paper length (50–500 mm)",18));
         EditText custom=new EditText(this);custom.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         custom.setHint("Blank = disabled");int saved=Prefs.of(this).getInt("customLength",0);
@@ -64,6 +57,45 @@ public class SettingsActivity extends Activity {
         });
         root.addView(text("Fixed mode prints the native page size without extra feed. Continuous mode trims blank bottom rows. The printer will connect automatically when you print. Physical completion is not yet verified by the driver.",16));
         Button done=new Button(this);done.setText("Done");root.addView(done);done.setOnClickListener(v->finish());
+    }
+    private void showBluetoothSettings(){
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(24,12,24,12);
+        panel.addView(text("Packet size (bytes)",16));
+        int[] sizes={64,128,200,244};Spinner packet=new Spinner(this);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"64","128","200 (verified)","244"});
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);packet.setAdapter(adapter);
+        for(int i=0;i<sizes.length;i++)if(sizes[i]==Prefs.packetSize(this))packet.setSelection(i);
+        panel.addView(packet);
+        TextView delayLabel=text("Packet delay: "+Prefs.packetDelay(this)+" ms",16);panel.addView(delayLabel);
+        SeekBar delay=new SeekBar(this);delay.setMax(75);delay.setProgress(Prefs.packetDelay(this)-5);panel.addView(delay);
+        delay.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int n,boolean user){delayLabel.setText("Packet delay: "+(n+5)+" ms");}
+            public void onStartTrackingTouch(SeekBar b){} public void onStopTrackingTouch(SeekBar b){}
+        });
+        panel.addView(text("Changing these settings can cause stretched images, missing data or failed prints. 200 bytes / 5 ms worked in the browser test. Native Android timing still needs verification.",14));
+        new AlertDialog.Builder(this).setTitle("Advanced Bluetooth settings").setView(panel)
+            .setPositiveButton("Save",(d,w)->Prefs.of(this).edit().putInt("packetSize",sizes[packet.getSelectedItemPosition()]).putInt("packetDelay",delay.getProgress()+5).apply())
+            .setNeutralButton("Restore defaults",(d,w)->{Prefs.of(this).edit().putInt("packetSize",200).putInt("packetDelay",5).apply();Toast.makeText(this,"Restored 200 bytes / 5 ms",Toast.LENGTH_SHORT).show();})
+            .setNegativeButton("Cancel",null).show();
+    }
+    private void checkPrinter(Button button,TextView output){
+        String address=Prefs.of(this).getString("address",null);
+        if(address==null||!Prefs.permitted(this)){output.setText("Save a printer and grant Nearby devices permission first.");return;}
+        if(diagnosticCancel!=null)return;
+        stopScan("");button.setEnabled(false);scan.setEnabled(false);output.setText("Connecting and verifying printer...");
+        java.util.concurrent.atomic.AtomicBoolean cancel=new java.util.concurrent.atomic.AtomicBoolean();
+        diagnosticCancel=cancel;int size=Prefs.packetSize(this);
+        new Thread(()->{
+            String result;
+            try(PdA4Transport transport=new PdA4Transport(getApplicationContext(),cancel)){
+                transport.connect(address,size);
+                String battery;
+                try{int n=transport.readBattery();battery=n<0?"Not reported by standard Bluetooth battery service":n+"%";}catch(Exception e){battery="Unavailable ("+e.getMessage()+")";}
+                result="Model: PD-A4 verified\nNegotiated MTU: "+transport.mtu()+" bytes\nBattery: "+battery;
+            }catch(Exception e){result="Connection check failed: "+e.getMessage();}
+            final String message=result;
+            runOnUiThread(()->{diagnosticCancel=null;if(!isFinishing()&&!isDestroyed()){button.setEnabled(true);scan.setEnabled(true);output.setText(cancel.get()?"Check cancelled":message);}});
+        },"printer-diagnostics").start();
     }
     private TextView text(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setPadding(0,12,0,8);return t;}
     private String savedLabel(){return "Saved printer: "+Prefs.of(this).getString("name","None");}
@@ -100,5 +132,5 @@ public class SettingsActivity extends Activity {
     };
     private void stopScan(String message){handler.removeCallbacks(stopTask);if(scanning&&scanner!=null){try{scanner.stopScan(callback);}catch(Exception ignored){}}scanning=false;if(scan!=null)scan.setText("Find nearby PD-A4 printers");if(status!=null&&!message.isEmpty())status.setText(message);}
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] results){super.onRequestPermissionsResult(code,p,results);if(code==1){if(Prefs.permitted(this))beginScan();else status.setText("Nearby devices permission is required.");}}
-    @Override protected void onStop(){stopScan("");super.onStop();}
+    @Override protected void onStop(){stopScan("");if(diagnosticCancel!=null)diagnosticCancel.set(true);super.onStop();}
 }
