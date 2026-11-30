@@ -6,7 +6,7 @@ import java.io.IOException;
 
 final class PdA4Raster {
     static final int HEAD=1632, STRIDE=HEAD/8, DOTS_PER_MM=8;
-    static byte[] page(PdfRenderer.Page page, int widthMils, int heightMils, boolean trim, int margin) throws IOException {
+    static byte[] page(PdfRenderer.Page page, int widthMils, int heightMils, PrintOptions options) throws IOException {
         if(widthMils<=0||heightMils<=0)throw new IOException("Invalid page dimensions");
         int rows=(int)Math.round(heightMils*25.4*DOTS_PER_MM/1000.0);
         int width=Math.min(HEAD,(int)Math.round(widthMils*25.4*DOTS_PER_MM/1000.0));
@@ -16,18 +16,30 @@ final class PdA4Raster {
             bmp.eraseColor(Color.WHITE);
             float scale=Math.min((float)width/page.getWidth(),(float)rows/page.getHeight());
             Matrix matrix=new Matrix();matrix.setScale(scale,scale);
-            matrix.postTranslate((HEAD-page.getWidth()*scale)/2f,0);
+            float spare=HEAD-page.getWidth()*scale;
+            matrix.postTranslate(options.alignment()==0?0:options.alignment()==2?spare:spare/2f,0);
             page.render(bmp,null,matrix,PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
             byte[] data=new byte[STRIDE*rows];int[] pixels=new int[HEAD];int last=-1;
+            int[] tones=new int[256];double factor=(100.0+options.contrast())/100.0;
+            for(int i=0;i<256;i++)tones[i]=PrintOptions.clamp((int)Math.round((i-128)*factor+128+options.brightness()*2.55),0,255);
+            boolean photo=options.photo()==1;
+            // Error diffusion uses only two lines of working memory. Document
+            // mode instead uses the configured binary threshold.
+            float[] current=new float[HEAD+2],next=new float[HEAD+2];
             for(int y=0;y<rows;y++){
                 bmp.getPixels(pixels,0,HEAD,0,y,HEAD,1);
                 for(int x=0;x<HEAD;x++){
                     int c=pixels[x];
                     int luminance=(77*Color.red(c)+150*Color.green(c)+29*Color.blue(c))>>8;
-                    if(luminance<128){data[y*STRIDE+x/8]|=(byte)(0x80>>(x%8));last=y;}
+                    float tone=tones[luminance];
+                    if(photo)tone=Math.max(0,Math.min(255,tone+current[x+1]));
+                    boolean black=tone<options.threshold();
+                    if(black){data[y*STRIDE+x/8]|=(byte)(0x80>>(x%8));last=y;}
+                    if(photo){float err=tone-(black?0:255);current[x+2]+=err*7/16;next[x]+=err*3/16;next[x+1]+=err*5/16;next[x+2]+=err/16;}
                 }
+                if(photo){float[] swap=current;current=next;next=swap;java.util.Arrays.fill(next,0);}
             }
-            int outputRows=trim?Math.max(1,last+1+margin*DOTS_PER_MM):rows;
+            int outputRows=options.continuous()==1?Math.max(1,last+1+options.margin()*DOTS_PER_MM):rows;
             outputRows=Math.min(4240,outputRows);
             byte[] packet=new byte[8+STRIDE*outputRows];
             packet[0]=0x1d;packet[1]=0x76;packet[2]=0x30;packet[3]=0;
