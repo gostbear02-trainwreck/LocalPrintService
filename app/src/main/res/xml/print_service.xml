@@ -1,0 +1,4 @@
+<print-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:vendor="Local Print Service"
+    android:settingsActivity="org.localprint.android.SettingsActivity"
+    android:addPrintersActivity="org.localprint.android.SettingsActivity"/>

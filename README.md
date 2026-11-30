@@ -1,2 +1,18 @@
 # LocalPrintServiceAndroid
 An attempt at bypassing stupid spyware
+
+Experimental, local-only Android PrintService for the PD-A4 thermal printer. Java, Android 12+ (API 31), no third-party runtime libraries and no INTERNET permission.
+
+## Setup (once)
+Install a test APK, open Android Settings > Connections > More connection settings > Printing > Local Print Service, enable it, and open its settings/add-printer screen. Grant Nearby devices permission, scan for the PD-A4 BLE printer, and save it. In any app that supports Android printing, choose Local PD-A4. The service connects when a job is queued; no separate document import is required.
+
+## First hardware test
+Use a one-page sample Letter PDF, one copy. Default darkness is Dark (15), adjustable in settings. The printer is advertised from the saved address; availability is checked on connection. Do not use real customer data until the test build is verified.
+
+## Protocol
+Verified in the independent browser tests: FF00 service, FF02 writes without response, FF01 notifications, model query 10 FF 20 F0 returns PD-A4. 1632-dot raster width, 8 dots/mm, GS v 0 monochrome raster, 200-byte chunks and 5 ms pacing produced a correctly sized 11-inch page. No GS FF. Native Bluetooth behavior, MTU negotiation, multi-page/copies, roll trimming and completion are still untested. No automatic retransmission of a partially sent page. Job completion means transmitted, not sensor-verified physical completion.
+
+Paper modes: fixed Letter/A4/Legal or configured custom size via native print menu; fit-to-content is a setting which trims bottom white space from each page and optionally adds a tear-off margin. Android still lays out a finite page. Fixed pages include no extra feed. Printable width is limited to 204 mm and source aspect ratio preserved. Error/status/flow control beyond model identification remains to be validated.
+
+## Build
+Java 17, Android SDK 35, Gradle 8.9. Run gradle :app:assembleDebug or manually dispatch the GitHub Actions workflow on experimental. Debug APK for testing only; release signing and main promotion deferred. No automatic builds on commits.
