@@ -169,6 +169,12 @@ public final class LocalPrintService extends PrintService {
                                 if(!cancel.get()&&job.isStarted())job.setProgress(Math.min(0.99f,(done+percent/100f)/total));
                             }));
                             DiscoveryLog.add(this,"Page "+(p+1)+" transmission finished");
+                            if(done+1<total&&options.pagePauseSeconds()>0){
+                                stage="Waiting between pages";
+                                DiscoveryLog.add(this,"Inter-page pause: "+options.pagePauseSeconds()+" seconds before sheet "+(done+2)+" of "+total);
+                                transport.pauseBetweenPages(options.pagePauseSeconds());
+                                DiscoveryLog.add(this,"Inter-page pause finished");
+                            }
                         }
                     }
                     }
