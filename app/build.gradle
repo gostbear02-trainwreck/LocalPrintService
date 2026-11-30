@@ -1,4 +1,6 @@
 plugins { id 'com.android.application' }
+def buildNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '0').toInteger()
+def buildVersion = String.format(java.util.Locale.ROOT, '1.0.%02d', buildNumber)
 android {
     namespace 'org.localprint.android'
     compileSdk 35
@@ -6,8 +8,8 @@ android {
         applicationId 'org.localprint.android'
         minSdk 31
         targetSdk 35
-        versionCode 2
-        versionName '0.2-experimental'
+        versionCode Math.max(1, buildNumber)
+        versionName buildVersion
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
