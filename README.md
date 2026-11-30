@@ -6,6 +6,8 @@ Experimental, local-only Android PrintService for the PD-A4 thermal printer. Jav
 ## Setup (once)
 Install a test APK, open Android Settings > Connections > More connection settings > Printing > Local Print Service, enable it, and open its settings/add-printer screen. Grant Nearby devices permission, scan for the PD-A4 BLE printer, and save it. In any app that supports Android printing, choose Local PD-A4. The service connects when a job is queued; no separate document import is required.
 
+The experimental APK also includes a normal launcher icon which opens the same settings screen. Long-press the icon to access App info or uninstall. Debug APKs are automatically signed by Gradle; builds made with different debug keys cannot update each other in place. Uninstalling clears saved printer and preferences. A persistent release key is deferred until the driver is working.
+
 ## First hardware test
 Use a one-page sample Letter PDF, one copy. Default darkness is Dark (15), adjustable in settings. The printer is advertised from the saved address; availability is checked on connection. Do not use real customer data until the test build is verified.
 
