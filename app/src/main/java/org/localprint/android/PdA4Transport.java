@@ -273,6 +273,12 @@ final class PdA4Transport implements AutoCloseable {
         if(data.length>n)out.append(" … (").append(data.length).append(" bytes)");
         return out.toString();
     }
+    // Keep the established BLE connection open and honor job cancellation
+    // while the user separates pages. No extra commands or paper feed.
+    void pauseBetweenPages(int seconds)throws Exception{
+        if(seconds>0)delay(seconds*1000);
+        check();
+    }
     private void delay(int ms)throws Exception{
         long end=SystemClock.elapsedRealtime()+ms;
         while(SystemClock.elapsedRealtime()<end){check();Thread.sleep(Math.min(50,Math.max(1,end-SystemClock.elapsedRealtime())));}
