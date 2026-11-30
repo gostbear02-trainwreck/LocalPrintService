@@ -10,7 +10,7 @@ import android.widget.*;
 
 public final class PrintOptionsActivity extends Activity {
     private Ui.Segments density,mode,alignment,length;
-    private Ui.Choice paperSize,loadedWidth;
+    private Ui.Choice paperSize,loadedWidth,pagePause;
     private static final int[] WIDTHS={2160,2100,1016,762,570,0};
     private EditText customLength,customWidth;
     private TextView sizeLabel,customLabel,marginLabel,customWidthLabel;
@@ -51,6 +51,11 @@ public final class PrintOptionsActivity extends Activity {
         customLength=new EditText(this);customLength.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);customLength.setHint("Length in mm");Ui.input(customLength);Ui.add(root,customLength,6);
         margin=slider("Tear-off margin",0,30," mm");
         paperLabel=label("Fixed mode uses the selected page length with no added feed.",15);
+        root=Ui.card(screen,"Page separation");
+        label("Pause between pages",16);
+        pagePause=new Ui.Choice(this,"No additional pause","5 seconds","10 seconds","15 seconds","20 seconds","30 seconds");
+        Ui.add(root,pagePause,6);
+        label("Allows time to tear off each page before printing the next. Also applies between copies.",14);
         root=screen;
         remember=new CheckBox(this);remember.setText("Remember these settings for future prints");remember.setTextColor(Ui.TEXT);remember.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));remember.setChecked(defaults);remember.setVisibility(defaults?View.GONE:View.VISIBLE);Ui.add(root,remember,8);
         Button save=Ui.button(root,defaults?"Save defaults":"Apply to this print",true);
@@ -69,7 +74,7 @@ public final class PrintOptionsActivity extends Activity {
             if(!value.isEmpty()){try{custom=Integer.parseInt(value);}catch(NumberFormatException e){if(requireCustom){customLength.setError("Enter 50–500 mm");return;}}}
             if(requireCustom&&(custom<50||custom>500)){customLength.setError("Enter 50–500 mm");return;}
             if(custom<50||custom>500)custom=0;
-            PrintOptions o=PrintOptions.from(new int[]{(density.getSelectedItemPosition()+1)*5,brightness.getProgress()-100,contrast.getProgress()-100,threshold.getProgress()+1,mode.getSelectedItemPosition(),alignment.getSelectedItemPosition(),length.getSelectedItemPosition(),margin.getProgress(),paperSize.getSelectedItemPosition(),custom,rollWidth});
+            PrintOptions o=PrintOptions.from(new int[]{(density.getSelectedItemPosition()+1)*5,brightness.getProgress()-100,contrast.getProgress()-100,threshold.getProgress()+1,mode.getSelectedItemPosition(),alignment.getSelectedItemPosition(),length.getSelectedItemPosition(),margin.getProgress(),paperSize.getSelectedItemPosition(),custom,rollWidth,PrintOptions.PAGE_PAUSES[pagePause.getSelectedItemPosition()]});
             if(defaults||remember.isChecked())o.save(this);
             if(job!=null){PrintJobInfo.Builder b=new PrintJobInfo.Builder(job);o.apply(b);setResult(RESULT_OK,new Intent().putExtra(PrintService.EXTRA_PRINT_JOB_INFO,b.build()));}
             finish();
@@ -84,6 +89,9 @@ public final class PrintOptionsActivity extends Activity {
         int selected=WIDTHS.length-1;
         for(int i=0;i<WIDTHS.length-1;i++)if(WIDTHS[i]==o.loadedWidthTenths()){selected=i;break;}
         loadedWidth.setSelection(selected);customWidth.setText(java.math.BigDecimal.valueOf(o.loadedWidthTenths(),1).stripTrailingZeros().toPlainString());
+        int pauseIndex=2;
+        for(int i=0;i<PrintOptions.PAGE_PAUSES.length;i++)if(PrintOptions.PAGE_PAUSES[i]==o.pagePauseSeconds()){pauseIndex=i;break;}
+        pagePause.setSelection(pauseIndex);
         refreshPaper();}
     private void refreshPaper(){
         boolean fixed=length.getSelectedItemPosition()==0;
