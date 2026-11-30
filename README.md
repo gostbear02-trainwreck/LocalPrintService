@@ -24,7 +24,7 @@ This experimental repository also documents the printer's observed BLE GATT prot
 | Application ID | `org.localprint.android` |
 | Runtime | Java; Android framework APIs; no third-party runtime libraries |
 
-The BLE address is discovered and stored per installation. Do not hardcode the tested printer's address, serial number or device-name suffix. The actual width of a loaded roll is not automatically detected. Other PD-A4 firmware revisions, rebadged units, paper widths and Android devices need independent testing.
+The BLE address is discovered and stored locally per installation; no device address is embedded in the driver. Do not hardcode the tested printer's address, serial number or device-name suffix. The actual width of a loaded roll is not automatically detected. Other PD-A4 firmware revisions, rebadged units, paper widths and Android devices need independent testing.
 
 ## Features and setup
 
