@@ -41,6 +41,14 @@ public class SettingsActivity extends Activity {
         TextView batteryStatus=Ui.label(statusCard,"Battery: not checked",15);
         Button check=Ui.button(statusCard,"Check connection and battery",false);
         check.setOnClickListener(v->checkPrinter(check,batteryStatus));
+        LinearLayout monitoring=Ui.card(root,"Battery monitoring");
+        Switch warnings=new Switch(this);warnings.setText("Warn when battery is low");warnings.setTextColor(Ui.TEXT);warnings.setChecked(Prefs.batteryWarnings(this));Ui.add(monitoring,warnings,8);
+        TextView thresholdLabel=Ui.label(monitoring,"Low battery warning threshold",16);
+        Ui.Choice threshold=new Ui.Choice(this,"10%","15%","20%","25%","30%");threshold.setSelection((Prefs.batteryThreshold(this)-10)/5);Ui.add(monitoring,threshold,6);
+        threshold.setEnabled(warnings.isChecked());thresholdLabel.setAlpha(warnings.isChecked()?1f:0.45f);
+        warnings.setOnCheckedChangeListener((v,enabled)->{Prefs.of(this).edit().putBoolean("batteryWarnings",enabled).apply();threshold.setEnabled(enabled);thresholdLabel.setAlpha(enabled?1f:0.45f);});
+        threshold.onChange(()->Prefs.of(this).edit().putInt("batteryThreshold",10+threshold.getSelectedItemPosition()*5).apply());
+        Ui.label(monitoring,"Check once before each print. Vendor readings are experimental; missing readings will not stop printing.",14);
         LinearLayout diagnostics=Ui.card(root,"Advanced settings");
         Ui.button(diagnostics,"Advanced Bluetooth settings",false).setOnClickListener(v->showBluetoothSettings());
         Ui.button(diagnostics,"View printer discovery log",false).setOnClickListener(v->showDiscoveryLog());
