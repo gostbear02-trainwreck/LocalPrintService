@@ -7,6 +7,22 @@ import java.io.IOException;
 final class PdA4Raster {
     static final int HEAD=1632, STRIDE=HEAD/8, DOTS_PER_MM=8;
     static byte[] page(PdfRenderer.Page page, int widthMils, int heightMils, PrintOptions options) throws IOException {
+        // Automatic and fit-to-content use the actual received PDF page
+        // dimensions (points, 72/in), not the original file before Android layout.
+        if(options.continuous()==1||options.paperSize()==0){
+            widthMils=(int)Math.round(page.getWidth()*1000.0/72.0);
+            heightMils=(int)Math.round(page.getHeight()*1000.0/72.0);
+        }else{
+            boolean landscape=widthMils>heightMils;
+            switch(options.paperSize()){
+                case 1: widthMils=8500;heightMils=11000;break;
+                case 2: widthMils=8500;heightMils=14000;break;
+                case 3: widthMils=8268;heightMils=11693;break;
+                case 4: widthMils=8500;heightMils=(int)Math.round(options.customLength()*1000.0/25.4);break;
+                default: break;
+            }
+            if(landscape&&options.paperSize()!=4){int swap=widthMils;widthMils=heightMils;heightMils=swap;}
+        }
         if(widthMils<=0||heightMils<=0)throw new IOException("Invalid page dimensions");
         int rows=(int)Math.round(heightMils*25.4*DOTS_PER_MM/1000.0);
         int width=Math.min(HEAD,(int)Math.round(widthMils*25.4*DOTS_PER_MM/1000.0));
