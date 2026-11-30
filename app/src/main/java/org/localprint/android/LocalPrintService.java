@@ -143,11 +143,13 @@ public final class LocalPrintService extends PrintService {
                 try(renderer){
                     int pages=renderer.getPageCount();
                     if(pages==0)throw new IOException("Empty PDF");
+                    if(options.pagePauseSeconds()==-1&&(pages>1||copies>1)&&!PrintNotifications.canConfirm(this))throw new IOException("Enable page confirmation notifications in plugin settings, then retry");
                     DiscoveryLog.add(this,"PDF opened: "+pages+" page(s)");
                     if(cancel.get())throw new IOException("Cancelled");
                     stage="Connecting to printer";
                     DiscoveryLog.add(this,"Connecting via Bluetooth");
-                    try(PdA4Transport transport=connectForPrint(address,packetSize,cancel)){
+                    PdA4Transport transport=connectForPrint(address,packetSize,cancel);
+                    try{
                     DiscoveryLog.add(this,"Printer verified; MTU "+transport.mtu()+"; packet "+packetSize+" bytes / "+packetDelay+" ms");
                     DiscoveryLog.add(this,"Loaded paper width: "+(options.loadedWidthTenths()/10.0)+" mm; "+(options.continuous()==1?"fit to content":"fixed / automatic length"));
                     for(int copy=0;copy<copies;copy++){
@@ -169,7 +171,15 @@ public final class LocalPrintService extends PrintService {
                                 if(!cancel.get()&&job.isStarted())job.setProgress(Math.min(0.99f,(done+percent/100f)/total));
                             }));
                             DiscoveryLog.add(this,"Page "+(p+1)+" transmission finished");
-                            if(done+1<total&&options.pagePauseSeconds()>0){
+                            if(done+1<total&&options.pagePauseSeconds()==-1){
+                                stage="Waiting for page confirmation";
+                                // Close the connection during an open-ended wait. Reconnect
+                                // and recheck readiness only after explicit confirmation.
+                                transport.close();
+                                PrintNotifications.awaitContinue(this,cancel,done+1,total);
+                                stage="Reconnecting for next page";
+                                transport=connectForPrint(address,packetSize,cancel);
+                            }else if(done+1<total&&options.pagePauseSeconds()>0){
                                 stage="Waiting between pages";
                                 DiscoveryLog.add(this,"Inter-page pause: "+options.pagePauseSeconds()+" seconds before sheet "+(done+2)+" of "+total);
                                 transport.pauseBetweenPages(options.pagePauseSeconds());
@@ -177,7 +187,7 @@ public final class LocalPrintService extends PrintService {
                             }
                         }
                     }
-                    }
+                    }finally{transport.close();}
                     sent=true;
                     DiscoveryLog.add(this,"All print data transmitted");
                 }
@@ -200,7 +210,7 @@ public final class LocalPrintService extends PrintService {
                     if(reading.percent()>=0&&reading.percent()<=Prefs.batteryThreshold(this)){
                         String warning=reading.verified()?"Printer battery low: "+reading.percent()+"%. Printing will continue.":"Possible low printer battery: "+reading.percent()+"% (experimental).";
                         DiscoveryLog.add(this,"Battery warning: "+warning);
-                        main.post(()->{if(!cancel.get())android.widget.Toast.makeText(getApplicationContext(),warning,android.widget.Toast.LENGTH_LONG).show();});
+                        main.post(()->{if(!cancel.get()&&!PrintNotifications.battery(this,warning))android.widget.Toast.makeText(getApplicationContext(),warning,android.widget.Toast.LENGTH_LONG).show();});
                     }else if(reading.percent()>=0)DiscoveryLog.add(this,"Battery above warning threshold");
                 }catch(Exception e){
                     if(cancel.get())throw e;
