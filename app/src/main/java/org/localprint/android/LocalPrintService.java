@@ -67,8 +67,8 @@ public final class LocalPrintService extends PrintService {
         PrintAttributes.MediaSize media=attrs==null?null:attrs.getMediaSize();
         if(media==null){job.fail("Missing paper size");return;}
         int width=media.getWidthMils(),height=media.getHeightMils(),copies=Math.max(1,job.getInfo().getCopies());
-        int density=Prefs.density(this),margin=Prefs.margin(this);
-        boolean trim=Prefs.of(this).getBoolean("continuous",false);
+        PrintOptions options=PrintOptions.read(this,job.getInfo());
+        int packetSize=Prefs.packetSize(this),packetDelay=Prefs.packetDelay(this);
         if(copies>20){job.fail("Experimental service supports up to 20 copies");return;}
         AtomicBoolean cancel=new AtomicBoolean(false);
         if(!job.start())return;
@@ -85,14 +85,14 @@ public final class LocalPrintService extends PrintService {
                     int pages=renderer.getPageCount();
                     if(pages==0)throw new IOException("Empty PDF");
                     if(cancel.get())throw new IOException("Cancelled");
-                    transport.connect(address);
+                    transport.connect(address,packetSize);
                     for(int copy=0;copy<copies;copy++){
                         for(int p=0;p<pages;p++){
                             if(cancel.get())throw new IOException("Cancelled");
                             byte[] raster;
-                            try(PdfRenderer.Page page=renderer.openPage(p)){raster=PdA4Raster.page(page,width,height,trim,margin);}
+                            try(PdfRenderer.Page page=renderer.openPage(p)){raster=PdA4Raster.page(page,width,height,options);}
                             final int done=copy*pages+p,total=pages*copies;
-                            transport.print(raster,density,percent->main.post(()->{
+                            transport.print(raster,options.density(),packetSize,packetDelay,percent->main.post(()->{
                                 if(!cancel.get()&&job.isStarted())job.setProgress(Math.min(0.99f,(done+percent/100f)/total));
                             }));
                         }
