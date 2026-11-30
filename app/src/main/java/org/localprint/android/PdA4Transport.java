@@ -125,15 +125,19 @@ final class PdA4Transport implements AutoCloseable {
      * experimental until we have verified the PD-A4 response format.
      * Never interleave these commands with raster transmission.
      */
-    String probeVendorStatus()throws Exception{
+    record VendorReport(String raw,int percent,boolean corroborated){}
+    VendorReport probeVendorStatus()throws Exception{
         StringBuilder report=new StringBuilder();
         recordingDiagnostics=true;
         try{
             subscribeExtraDiagnostics();
-            probe("Battery",new byte[]{0x10,(byte)0xff,0x50,(byte)0xf1},report);
+            int direct=decodeBattery(probe("Battery",new byte[]{0x10,(byte)0xff,0x50,(byte)0xf1},report));
             probe("Status",new byte[]{0x10,(byte)0xff,0x40},report);
-            probe("Device info",new byte[]{0x10,(byte)0xff,0x70},report);
-            return report.toString().trim();
+            int combined=decodeInfoBattery(probe("Device info",new byte[]{0x10,(byte)0xff,0x70},report));
+            boolean corroborated=direct>=0&&direct==combined;
+            int value=direct>=0&&combined>=0&&direct!=combined?-1:direct;
+            DiscoveryLog.add(context,"Decoded vendor battery: "+(direct<0?"unknown":direct+"%")+"; device info field: "+(combined<0?"unknown":combined+"%")+(corroborated?"; readings agree":value<0?"; unavailable or conflicting":"; not cross-checked"));
+            return new VendorReport(report.toString().trim(),value,corroborated);
         }finally{recordingDiagnostics=false;diagnosticReplies.clear();notifications.clear();}
     }
     private void subscribeExtraDiagnostics()throws Exception{
@@ -169,27 +173,42 @@ final class PdA4Transport implements AutoCloseable {
         try{
             subscribeExtraDiagnostics();
             java.util.List<DiagnosticReply> replies=probe("Battery",new byte[]{0x10,(byte)0xff,0x50,(byte)0xf1},new StringBuilder());
-            int candidate=-1;boolean ambiguous=false;
-            for(DiagnosticReply reply:replies){
-                byte[] d=reply.bytes();
-                // Accept only a recognizable battery command header followed by
-                // one value. Fichero's generic last-byte rule alone is not enough.
-                boolean matched=(d.length==5&&d[0]==0x10&&(d[1]&255)==0xff&&d[2]==0x50&&(d[3]&255)==0xf1)
-                    ||(d.length==3&&d[0]==0x50&&(d[1]&255)==0xf1)
-                    ||(d.length==2&&(d[0]&255)==0xf1);
-                if(!matched)continue;
-                int n=d[d.length-1]&255;
-                if(n>100){ambiguous=true;continue;}
-                if(candidate>=0&&candidate!=n)ambiguous=true;
-                candidate=n;
-            }
-            if(candidate>=0&&!ambiguous){
-                DiscoveryLog.add(context,"Pre-print battery: tentative vendor value "+candidate+"%; PD-A4 scale not verified");
+            int candidate=decodeBattery(replies);
+            if(candidate>=0){
+                DiscoveryLog.add(context,"Pre-print battery: "+candidate+"% (PD-A4 vendor reply; charge scale still being tested)");
                 return new BatteryReading(candidate,false);
             }
             DiscoveryLog.add(context,"Pre-print battery: unavailable or ambiguous; raw replies retained");
             return new BatteryReading(-1,false);
         }finally{recordingDiagnostics=false;diagnosticReplies.clear();notifications.clear();}
+    }
+    // Observed PD-A4 response to 10 FF 50 F1 on FF01: 00 <0..100>.
+    // Do not mistake unrelated FF03 status notifications for charge values.
+    private static int decodeBattery(java.util.List<DiagnosticReply> replies){
+        int value=-1;
+        for(DiagnosticReply reply:replies){
+            byte[] d=reply.bytes();
+            if(!"FF01".equals(reply.channel())||d.length!=2||d[0]!=0)continue;
+            int n=d[1]&255;
+            if(n>100||(value>=0&&n!=value))return -1;
+            value=n;
+        }
+        return value;
+    }
+    // Observed 7-field ASCII record: model | address | address | firmware |
+    // serial | apparent battery percent | unknown final field.
+    private static int decodeInfoBattery(java.util.List<DiagnosticReply> replies){
+        int value=-1;
+        for(DiagnosticReply reply:replies){
+            if(!"FF01".equals(reply.channel()))continue;
+            String s=new String(reply.bytes(),java.nio.charset.StandardCharsets.US_ASCII).trim();
+            String[] fields=s.split("\\|",-1);
+            if(fields.length!=7||!fields[0].startsWith("PD-A4_")||!fields[3].startsWith("V")||!fields[5].matches("[0-9]{1,3}"))continue;
+            int n=Integer.parseInt(fields[5]);
+            if(n>100||(value>=0&&n!=value))return -1;
+            value=n;
+        }
+        return value;
     }
     private java.util.List<DiagnosticReply> probe(String name,byte[] command,StringBuilder report)throws Exception{
         java.util.List<DiagnosticReply> replies=new java.util.ArrayList<>();
