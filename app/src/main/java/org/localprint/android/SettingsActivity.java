@@ -26,7 +26,7 @@ public final class SettingsActivity extends Activity {
         super.onCreate(state);
         ScrollView scroll=new ScrollView(this);
         root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(24,24,24,24);
-        scroll.addView(root); setContentView(scroll);
+        scroll.addView(root); scroll.setFitsSystemWindows(true); setContentView(scroll);
         TextView title=text("Local Print Service",24); root.addView(title);
         root.addView(text("Experimental • PD-A4 • Offline only",16));
         status=text(savedLabel(),16); root.addView(status);
@@ -50,6 +50,17 @@ public final class SettingsActivity extends Activity {
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar bar,int n,boolean user){margin.setText("Continuous-mode tear-off margin: "+n+" mm");if(user)Prefs.of(SettingsActivity.this).edit().putInt("margin",n).apply();}
             public void onStartTrackingTouch(SeekBar bar){} public void onStopTrackingTouch(SeekBar bar){}
+        });
+        root.addView(text("Optional custom paper length (50–500 mm)",18));
+        EditText custom=new EditText(this);custom.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        custom.setHint("Blank = disabled");int saved=Prefs.of(this).getInt("customLength",0);
+        if(saved>0)custom.setText(String.valueOf(saved));root.addView(custom);
+        Button saveLength=new Button(this);saveLength.setText("Save custom paper length");root.addView(saveLength);
+        saveLength.setOnClickListener(v->{
+            try{String s=custom.getText().toString().trim();int n=s.isEmpty()?0:Integer.parseInt(s);
+                if(n!=0&&(n<50||n>500)){custom.setError("Enter 50–500 mm, or blank");return;}
+                Prefs.of(this).edit().putInt("customLength",n).apply();Toast.makeText(this,"Saved",Toast.LENGTH_SHORT).show();
+            }catch(NumberFormatException e){custom.setError("Invalid length");}
         });
         root.addView(text("Fixed mode prints the native page size without extra feed. Continuous mode trims blank bottom rows. The printer will connect automatically when you print. Physical completion is not yet verified by the driver.",16));
         Button done=new Button(this);done.setText("Done");root.addView(done);done.setOnClickListener(v->finish());
