@@ -25,15 +25,24 @@ final class PdA4Raster {
         }
         if(widthMils<=0||heightMils<=0)throw new IOException("Invalid page dimensions");
         int rows=(int)Math.round(heightMils*25.4*DOTS_PER_MM/1000.0);
-        int width=Math.min(HEAD,(int)Math.round(widthMils*25.4*DOTS_PER_MM/1000.0));
+        int nominalWidth=Math.min(HEAD,(int)Math.round(widthMils*25.4*DOTS_PER_MM/1000.0));
+        // Preserve the proven 1632-dot full-width wire format. For narrow
+        // centered stock reserve 6 mm per side, and restrict all marking
+        // to that centered printable region, including image processing.
+        int rollDots=Math.min(HEAD,Math.max(1,(int)Math.round((options.loadedWidthTenths()/10.0-12)*DOTS_PER_MM)));
+        if(options.loadedWidthTenths()==2160)rollDots=HEAD;
+        int left=(HEAD-rollDots)/2,right=left+rollDots;
+        int width=Math.min(nominalWidth,rollDots);
+        boolean literalCustom=options.continuous()==0&&options.paperSize()==4;
+        if(width<nominalWidth&&!literalCustom)rows=Math.max(1,(int)Math.round(rows*(double)width/nominalWidth));
         if(rows<1||rows>4000||width<1)throw new IOException("Unsupported page dimensions");
         Bitmap bmp=Bitmap.createBitmap(HEAD,rows,Bitmap.Config.ARGB_8888);
         try{
             bmp.eraseColor(Color.WHITE);
             float scale=Math.min((float)width/page.getWidth(),(float)rows/page.getHeight());
             Matrix matrix=new Matrix();matrix.setScale(scale,scale);
-            float spare=HEAD-page.getWidth()*scale;
-            matrix.postTranslate(options.alignment()==0?0:options.alignment()==2?spare:spare/2f,0);
+            float spare=rollDots-page.getWidth()*scale;
+            matrix.postTranslate(left+(options.alignment()==0?0:options.alignment()==2?spare:spare/2f),0);
             page.render(bmp,null,matrix,PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
             byte[] data=new byte[STRIDE*rows];int[] pixels=new int[HEAD];int last=-1;
             int[] tones=new int[256];double factor=(100.0+options.contrast())/100.0;
@@ -44,7 +53,7 @@ final class PdA4Raster {
             float[] current=new float[HEAD+2],next=new float[HEAD+2];
             for(int y=0;y<rows;y++){
                 bmp.getPixels(pixels,0,HEAD,0,y,HEAD,1);
-                for(int x=0;x<HEAD;x++){
+                for(int x=left;x<right;x++){
                     int c=pixels[x];
                     int luminance=(77*Color.red(c)+150*Color.green(c)+29*Color.blue(c))>>8;
                     float tone=tones[luminance];
