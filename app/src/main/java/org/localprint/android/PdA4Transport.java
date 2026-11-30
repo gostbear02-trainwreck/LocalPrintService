@@ -21,6 +21,11 @@ final class PdA4Transport implements AutoCloseable {
     private final LinkedBlockingQueue<byte[]> notifications=new LinkedBlockingQueue<>();
     private volatile BluetoothGatt gatt;
     private volatile boolean disconnected;
+    private static final AtomicBoolean BUSY=new AtomicBoolean();
+    private boolean ownsConnection;
+    private volatile int battery=-1;
+    private int negotiatedMtu;
+    private static final UUID BATTERY_SERVICE=uuid("180f"), BATTERY_LEVEL=uuid("2a19");
     private BluetoothGattCharacteristic tx;
     private record Event(String kind,int status,int value){}
     PdA4Transport(Context context, AtomicBoolean cancelled){this.context=context;this.cancelled=cancelled;}
@@ -33,6 +38,10 @@ final class PdA4Transport implements AutoCloseable {
         @Override public void onMtuChanged(BluetoothGatt g,int mtu,int status){events.offer(new Event("mtu",status,mtu));}
         @Override public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int status){if(CCCD.equals(d.getUuid()))events.offer(new Event("descriptor",status,0));}
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status){if(TX.equals(c.getUuid()))events.offer(new Event("write",status,0));}
+        private void batteryResult(BluetoothGattCharacteristic c,byte[] value,int status){if(BATTERY_LEVEL.equals(c.getUuid())){battery=value!=null&&value.length==1?value[0]&255:-1;events.offer(new Event("battery",status,0));}}
+        @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value,int status){batteryResult(c,value,status);}
+        @SuppressWarnings("deprecation")
+        @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,int status){batteryResult(c,c.getValue(),status);}
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value){if(RX.equals(c.getUuid()))notifications.offer(value.clone());}
         @SuppressWarnings("deprecation")
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c){if(RX.equals(c.getUuid())&&c.getValue()!=null)notifications.offer(c.getValue().clone());}
@@ -46,7 +55,9 @@ final class PdA4Transport implements AutoCloseable {
         while(SystemClock.elapsedRealtime()<end){check();Event e=events.poll(100,TimeUnit.MILLISECONDS);if(e==null)continue;if(e.kind().equals("disconnect"))throw new IOException("Printer disconnected");if(!e.kind().equals(kind))continue;if(e.status()!=BluetoothGatt.GATT_SUCCESS)throw new IOException(kind+" failed ("+e.status()+")");return e;}
         throw new IOException(kind+" timed out");
     }
-    void connect(String address)throws Exception{
+    void connect(String address,int packetSize)throws Exception{
+        if(!BUSY.compareAndSet(false,true))throw new IOException("Printer busy with another operation");
+        ownsConnection=true;
         if(!Prefs.permitted(context))throw new IOException("Nearby devices permission is required");
         BluetoothManager m=context.getSystemService(BluetoothManager.class);
         BluetoothAdapter a=m==null?null:m.getAdapter();
@@ -57,7 +68,8 @@ final class PdA4Transport implements AutoCloseable {
         await("connect",15000);
         if(!gatt.requestMtu(247))throw new IOException("Could not request Bluetooth MTU");
         int mtu=await("mtu",10000).value();
-        if(mtu<203)throw new IOException("Bluetooth MTU "+mtu+" is too small for verified 200-byte packets");
+        negotiatedMtu=mtu;
+        if(mtu<packetSize+3)throw new IOException("Bluetooth MTU "+mtu+" is too small for "+packetSize+"-byte packets; adjust transmission settings");
         if(!gatt.discoverServices())throw new IOException("Could not discover services");
         await("services",10000);
         BluetoothGattService s=gatt.getService(SERVICE);
@@ -85,6 +97,17 @@ final class PdA4Transport implements AutoCloseable {
         }
         if(!verified)throw new IOException("Printer did not identify itself as PD-A4");
     }
+    int mtu(){return negotiatedMtu;}
+    // Standard Bluetooth Battery Service only; no guessed vendor commands.
+    int readBattery()throws Exception{
+        BluetoothGattService s=gatt.getService(BATTERY_SERVICE);
+        BluetoothGattCharacteristic c=s==null?null:s.getCharacteristic(BATTERY_LEVEL);
+        if(c==null||(c.getProperties()&BluetoothGattCharacteristic.PROPERTY_READ)==0)return -1;
+        battery=-1;
+        if(!gatt.readCharacteristic(c))return -1;
+        await("battery",5000);
+        return battery>=0&&battery<=100?battery:-1;
+    }
     private void delay(int ms)throws Exception{
         long end=SystemClock.elapsedRealtime()+ms;
         while(SystemClock.elapsedRealtime()<end){check();Thread.sleep(Math.min(50,Math.max(1,end-SystemClock.elapsedRealtime())));}
@@ -104,7 +127,7 @@ final class PdA4Transport implements AutoCloseable {
         await("write",5000);
     }
     private void command(byte[] bytes)throws Exception{write(bytes);delay(80);}
-    void print(byte[] raster,int density,IntConsumer progress)throws Exception{
+    void print(byte[] raster,int density,int packetSize,int packetDelay,IntConsumer progress)throws Exception{
         if(density!=5&&density!=10&&density!=15)density=15;
         if(raster.length<8||raster[0]!=0x1d||raster[1]!=0x76||raster[2]!=0x30||raster[3]!=0)throw new IOException("Invalid raster");
         int stride=(raster[4]&255)|((raster[5]&255)<<8), rows=(raster[6]&255)|((raster[7]&255)<<8);
@@ -114,15 +137,16 @@ final class PdA4Transport implements AutoCloseable {
         command(new byte[]{0x10,(byte)0xff,(byte)0xfe,1});
         command(new byte[12]);
         command(new byte[]{0x1b,0x61,1});
-        for(int offset=0;offset<raster.length;offset+=200){
-            write(Arrays.copyOfRange(raster,offset,Math.min(offset+200,raster.length)));
-            delay(5);
-            if(offset%4000==0)progress.accept((int)(100L*Math.min(offset+200,raster.length)/raster.length));
+        if(packetSize+3>negotiatedMtu)throw new IOException("Packet exceeds negotiated MTU");
+        for(int offset=0;offset<raster.length;offset+=packetSize){
+            write(Arrays.copyOfRange(raster,offset,Math.min(offset+packetSize,raster.length)));
+            delay(packetDelay);
+            if(offset==0||offset/4000!=(offset+packetSize)/4000)progress.accept((int)(100L*Math.min(offset+packetSize,raster.length)/raster.length));
         }
         delay(500);
         command(new byte[]{0x10,(byte)0xff,(byte)0xfe,0x45});
         delay(3000);
         progress.accept(100);
     }
-    @Override public void close(){BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}}
+    @Override public void close(){BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}if(ownsConnection){ownsConnection=false;BUSY.set(false);}}
 }
