@@ -84,8 +84,15 @@ public class SettingsActivity extends Activity {
             try(PdA4Transport transport=new PdA4Transport(getApplicationContext(),cancel)){
                 transport.connect(address,size);
                 String battery;
-                try{int n=transport.readBattery();battery=n<0?"Not reported by standard Bluetooth battery service":n+"%";}catch(Exception e){battery="Unavailable ("+e.getMessage()+")";}
-                result="Model: PD-A4 verified\nNegotiated MTU: "+transport.mtu()+" bytes\nBattery: "+battery;
+                try{
+                    int n=transport.readBattery();
+                    battery=n<0?"Standard battery service unavailable":n+"% (standard Bluetooth)";
+                    DiscoveryLog.add(getApplicationContext(),"Battery check: "+battery);
+                }catch(Exception e){battery="Unavailable ("+e.getMessage()+")";DiscoveryLog.add(getApplicationContext(),"Standard battery query failed: "+e.getMessage());}
+                String vendor;
+                try{vendor=transport.probeVendorStatus();}
+                catch(Exception e){vendor="Vendor query stopped: "+e.getMessage();DiscoveryLog.add(getApplicationContext(),vendor);}
+                result="Model: PD-A4 verified\nNegotiated MTU: "+transport.mtu()+" bytes\nBattery: "+battery+"\n\nExperimental vendor responses (not yet decoded):\n"+vendor+"\n\nCopy the printer discovery log for analysis.";
             }catch(Exception e){result="Connection check failed: "+e.getMessage();}
             final String message=result;
             runOnUiThread(()->{diagnosticCancel=null;if(!isFinishing()&&!isDestroyed()){button.setEnabled(true);scan.setEnabled(true);output.setText(cancel.get()?"Check cancelled":message);}});
