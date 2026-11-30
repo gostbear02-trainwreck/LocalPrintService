@@ -66,7 +66,7 @@ public final class PrintNotifications extends BroadcastReceiver {
         if(!active.compareAndSet(null,w))throw new IOException("Another page confirmation is active");
         NotificationManager m=manager(c);
         try{
-            Notification n=new Notification.Builder(c,PAGE).setSmallIcon(android.R.drawable.ic_menu_print)
+            Notification n=new Notification.Builder(c,PAGE).setSmallIcon(R.drawable.ic_printer)
                 .setContentTitle("Ready for the next page")
                 .setContentText("Sheet "+done+" of "+total+" sent. Tear off the paper, then continue.")
                 .setStyle(new Notification.BigTextStyle().bigText("Sheet "+done+" of "+total+" sent. Tear off the paper, then tap Continue."))
