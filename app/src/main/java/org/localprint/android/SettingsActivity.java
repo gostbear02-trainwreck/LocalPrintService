@@ -25,28 +25,26 @@ public class SettingsActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        ScrollView scroll=new ScrollView(this);
-        root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(24,24,24,24);
-        scroll.addView(root); scroll.setFitsSystemWindows(true); setContentView(scroll);
-        TextView title=text("Local Print Service",24); root.addView(title);
-        root.addView(text("Experimental • PD-A4 • Offline only",16));
-        status=text(savedLabel(),16); root.addView(status);
-        scan=new Button(this); scan.setText("Find nearby PD-A4 printers"); root.addView(scan);
+        root=Ui.screen(this);
+        Ui.title(root,"Local Print Service");
+        Ui.label(root,"Experimental • PD-A4 • Offline only",14);
+        LinearLayout printer=Ui.card(root,"Printer setup");
+        status=Ui.label(printer,savedLabel(),15);
+        scan=Ui.button(printer,"Find nearby PD-A4 printers",true);
         scan.setOnClickListener(v->beginScan());
-        results=new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL); root.addView(results);
-        Button forget=new Button(this); forget.setText("Forget saved printer"); root.addView(forget);
-        forget.setOnClickListener(v->{stopScan(""); Prefs.of(this).edit().remove("address").remove("name").apply(); status.setText(savedLabel());});
-        Button printDefaults=new Button(this);printDefaults.setText("Default print options");root.addView(printDefaults);
-        printDefaults.setOnClickListener(v->startActivity(new android.content.Intent(this,PrintOptionsActivity.class)));
-        root.addView(text("Printer status",18));
-        TextView batteryStatus=text("Battery: not checked",16);root.addView(batteryStatus);
-        Button check=new Button(this);check.setText("Check connection and battery");root.addView(check);
+        results=Ui.column(this);Ui.add(printer,results,0);
+        Button forget=Ui.button(printer,"Forget saved printer",false);
+        forget.setOnClickListener(v->{stopScan("");Prefs.of(this).edit().remove("address").remove("name").apply();status.setText(savedLabel());});
+        LinearLayout options=Ui.card(root,"Print options");
+        Ui.button(options,"Default print options",false).setOnClickListener(v->startActivity(new android.content.Intent(this,PrintOptionsActivity.class)));
+        LinearLayout statusCard=Ui.card(root,"Printer status");
+        TextView batteryStatus=Ui.label(statusCard,"Battery: not checked",15);
+        Button check=Ui.button(statusCard,"Check connection and battery",false);
         check.setOnClickListener(v->checkPrinter(check,batteryStatus));
-        Button advanced=new Button(this);advanced.setText("Advanced Bluetooth settings");root.addView(advanced);
-        advanced.setOnClickListener(v->showBluetoothSettings());
-        Button discovery=new Button(this);discovery.setText("View printer discovery log");root.addView(discovery);
-        discovery.setOnClickListener(v->showDiscoveryLog());
-        Button done=new Button(this);done.setText("Done");root.addView(done);done.setOnClickListener(v->finish());
+        LinearLayout diagnostics=Ui.card(root,"Advanced settings");
+        Ui.button(diagnostics,"Advanced Bluetooth settings",false).setOnClickListener(v->showBluetoothSettings());
+        Ui.button(diagnostics,"View printer discovery log",false).setOnClickListener(v->showDiscoveryLog());
+        Ui.button(root,"Done",true).setOnClickListener(v->finish());
     }
     private void showDiscoveryLog(){
         String history=DiscoveryLog.read(this);
@@ -57,15 +55,13 @@ public class SettingsActivity extends Activity {
             .setNeutralButton("Clear",(d,w)->DiscoveryLog.clear(this)).setNegativeButton("Close",null).show();
     }
     private void showBluetoothSettings(){
-        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(24,12,24,12);
-        panel.addView(text("Packet size (bytes)",16));
-        int[] sizes={64,128,200,244};Spinner packet=new Spinner(this);
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"64","128","200 (verified)","244"});
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);packet.setAdapter(adapter);
+        LinearLayout panel=Ui.column(this);int padding=Ui.dp(this,20);panel.setPadding(padding,Ui.dp(this,8),padding,Ui.dp(this,8));
+        Ui.label(panel,"Packet size (bytes)",16);
+        int[] sizes={64,128,200,244};Ui.Segments packet=new Ui.Segments(this,"64","128","200","244");
         for(int i=0;i<sizes.length;i++)if(sizes[i]==Prefs.packetSize(this))packet.setSelection(i);
-        panel.addView(packet);
-        TextView delayLabel=text("Packet delay: "+Prefs.packetDelay(this)+" ms",16);panel.addView(delayLabel);
-        SeekBar delay=new SeekBar(this);delay.setMax(75);delay.setProgress(Prefs.packetDelay(this)-5);panel.addView(delay);
+        Ui.add(panel,packet,6);Ui.label(panel,"200 bytes is our tested default.",14);
+        TextView delayLabel=Ui.label(panel,"Packet delay: "+Prefs.packetDelay(this)+" ms",16);
+        SeekBar delay=new SeekBar(this);delay.setMax(75);delay.setProgress(Prefs.packetDelay(this)-5);Ui.slider(delay);Ui.add(panel,delay,0);
         delay.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int n,boolean user){delayLabel.setText("Packet delay: "+(n+5)+" ms");}
             public void onStartTrackingTouch(SeekBar b){} public void onStopTrackingTouch(SeekBar b){}
@@ -95,7 +91,7 @@ public class SettingsActivity extends Activity {
             runOnUiThread(()->{diagnosticCancel=null;if(!isFinishing()&&!isDestroyed()){button.setEnabled(true);scan.setEnabled(true);output.setText(cancel.get()?"Check cancelled":message);}});
         },"printer-diagnostics").start();
     }
-    private TextView text(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setPadding(0,12,0,8);return t;}
+    private TextView text(String s,int size){TextView t=Ui.text(this,s,size,Ui.MUTED,false);t.setPadding(0,Ui.dp(this,8),0,Ui.dp(this,4));return t;}
     private String savedLabel(){return "Saved printer: "+Prefs.of(this).getString("name","None");}
     private void beginScan(){
         if(scanning){stopScan("Scan stopped.");return;}
@@ -122,7 +118,7 @@ public class SettingsActivity extends Activity {
                 String address=result.getDevice().getAddress();
                 if(!seen.add(address))return;
                 final String selected=name;
-                Button b=new Button(SettingsActivity.this);b.setText(name+"\n"+address);results.addView(b);
+                Button b=Ui.button(results,name+"\n"+address,false);
                 b.setOnClickListener(v->{stopScan("");Prefs.of(SettingsActivity.this).edit().putString("address",address).putString("name",selected).apply();status.setText(savedLabel());});
             }catch(SecurityException ignored){}
         });}
