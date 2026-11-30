@@ -14,11 +14,14 @@ import java.util.function.IntConsumer;
 
 final class PdA4Transport implements AutoCloseable {
     private static UUID uuid(String n){return UUID.fromString("0000"+n+"-0000-1000-8000-00805f9b34fb");}
-    private static final UUID SERVICE=uuid("ff00"), TX=uuid("ff02"), RX=uuid("ff01"), CCCD=uuid("2902");
+    private static final UUID SERVICE=uuid("ff00"), TX=uuid("ff02"), RX=uuid("ff01"), EXTRA_RX=uuid("ff03"), CCCD=uuid("2902");
     private final Context context;
     private final AtomicBoolean cancelled;
     private final LinkedBlockingQueue<Event> events=new LinkedBlockingQueue<>();
     private final LinkedBlockingQueue<byte[]> notifications=new LinkedBlockingQueue<>();
+    private record DiagnosticReply(String channel,byte[] bytes){}
+    private final LinkedBlockingQueue<DiagnosticReply> diagnosticReplies=new LinkedBlockingQueue<>(64);
+    private volatile boolean recordingDiagnostics;
     private volatile BluetoothGatt gatt;
     private volatile boolean disconnected;
     private static final AtomicBoolean BUSY=new AtomicBoolean();
@@ -42,9 +45,18 @@ final class PdA4Transport implements AutoCloseable {
         @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value,int status){batteryResult(c,value,status);}
         @SuppressWarnings("deprecation")
         @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,int status){batteryResult(c,c.getValue(),status);}
-        @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value){if(RX.equals(c.getUuid()))notifications.offer(value.clone());}
+        private void receive(BluetoothGattCharacteristic c,byte[] value){
+            if(value==null)return;
+            UUID id=c.getUuid();
+            if(RX.equals(id))notifications.offer(value.clone());
+            if(recordingDiagnostics&&(RX.equals(id)||EXTRA_RX.equals(id))){
+                DiagnosticReply reply=new DiagnosticReply(RX.equals(id)?"FF01":"FF03",value.clone());
+                diagnosticReplies.offer(reply);
+            }
+        }
+        @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value){receive(c,value);}
         @SuppressWarnings("deprecation")
-        @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c){if(RX.equals(c.getUuid())&&c.getValue()!=null)notifications.offer(c.getValue().clone());}
+        @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c){receive(c,c.getValue());}
     };
     private void check() throws IOException {
         if(cancelled.get()||Thread.currentThread().isInterrupted())throw new IOException("Cancelled");
@@ -98,7 +110,7 @@ final class PdA4Transport implements AutoCloseable {
         if(!verified)throw new IOException("Printer did not identify itself as PD-A4");
     }
     int mtu(){return negotiatedMtu;}
-    // Standard Bluetooth Battery Service only; no guessed vendor commands.
+    // Standard Bluetooth Battery Service, if exposed by the device.
     int readBattery()throws Exception{
         BluetoothGattService s=gatt.getService(BATTERY_SERVICE);
         BluetoothGattCharacteristic c=s==null?null:s.getCharacteristic(BATTERY_LEVEL);
@@ -107,6 +119,63 @@ final class PdA4Transport implements AutoCloseable {
         if(!gatt.readCharacteristic(c))return -1;
         await("battery",5000);
         return battery>=0&&battery<=100?battery:-1;
+    }
+    /**
+     * Read-only vendor queries from the Fichero reference. Deliberately
+     * diagnostic-only until we have verified the PD-A4 response format.
+     * Never interleave these commands with raster transmission.
+     */
+    String probeVendorStatus()throws Exception{
+        StringBuilder report=new StringBuilder();
+        recordingDiagnostics=true;
+        try{
+            BluetoothGattService service=gatt.getService(SERVICE);
+            BluetoothGattCharacteristic extra=service==null?null:service.getCharacteristic(EXTRA_RX);
+            if(extra!=null){
+                try{
+                    BluetoothGattDescriptor d=extra.getDescriptor(CCCD);
+                    int props=extra.getProperties();
+                    byte[] enable=(props&BluetoothGattCharacteristic.PROPERTY_NOTIFY)!=0?BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE:(props&BluetoothGattCharacteristic.PROPERTY_INDICATE)!=0?BluetoothGattDescriptor.ENABLE_INDICATION_VALUE:null;
+                    if(d==null||enable==null||!gatt.setCharacteristicNotification(extra,true))throw new IOException("not subscribable");
+                    if(Build.VERSION.SDK_INT>=33){
+                        if(gatt.writeDescriptor(d,enable)!=BluetoothStatusCodes.SUCCESS)throw new IOException("descriptor rejected");
+                    }else{
+                        d.setValue(enable);if(!gatt.writeDescriptor(d))throw new IOException("descriptor rejected");
+                    }
+                    await("descriptor",5000);
+                    DiscoveryLog.add(context,"Diagnostics: FF03 subscribed");
+                }catch(Exception e){DiscoveryLog.add(context,"Diagnostics: FF03 unavailable ("+e.getMessage()+")");check();}
+            }else DiscoveryLog.add(context,"Diagnostics: FF03 not exposed");
+            probe("Battery",new byte[]{0x10,(byte)0xff,0x50,(byte)0xf1},report);
+            probe("Status",new byte[]{0x10,(byte)0xff,0x40},report);
+            probe("Device info",new byte[]{0x10,(byte)0xff,0x70},report);
+            return report.toString().trim();
+        }finally{recordingDiagnostics=false;diagnosticReplies.clear();notifications.clear();}
+    }
+    private void probe(String name,byte[] command,StringBuilder report)throws Exception{
+        delay(250);diagnosticReplies.clear();notifications.clear();
+        DiscoveryLog.add(context,"TX "+name+": "+hex(command));
+        write(command);
+        long end=SystemClock.elapsedRealtime()+1800;
+        int count=0;
+        while(SystemClock.elapsedRealtime()<end){
+            check();
+            DiagnosticReply reply=diagnosticReplies.poll(100,TimeUnit.MILLISECONDS);
+            if(reply==null)continue;
+            if(count++>=8)continue;
+            String line="RX "+reply.channel()+" "+name+": "+hex(reply.bytes());
+            DiscoveryLog.add(context,line);report.append(line).append('\n');
+        }
+        if(count==0){
+            String line=name+": no response";
+            DiscoveryLog.add(context,line);report.append(line).append('\n');
+        }else if(count>8)DiscoveryLog.add(context,name+": additional responses omitted");
+    }
+    private static String hex(byte[] data){
+        StringBuilder out=new StringBuilder();int n=Math.min(data.length,128);
+        for(int i=0;i<n;i++){if(i>0)out.append(' ');int b=data[i]&255;out.append("0123456789ABCDEF".charAt(b>>4)).append("0123456789ABCDEF".charAt(b&15));}
+        if(data.length>n)out.append(" … (").append(data.length).append(" bytes)");
+        return out.toString();
     }
     private void delay(int ms)throws Exception{
         long end=SystemClock.elapsedRealtime()+ms;
