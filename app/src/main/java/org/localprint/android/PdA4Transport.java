@@ -125,19 +125,20 @@ final class PdA4Transport implements AutoCloseable {
      * experimental until we have verified the PD-A4 response format.
      * Never interleave these commands with raster transmission.
      */
-    record VendorReport(String raw,int percent,boolean corroborated){}
+    record VendorReport(String raw,int percent,boolean corroborated,int status){}
     VendorReport probeVendorStatus()throws Exception{
         StringBuilder report=new StringBuilder();
         recordingDiagnostics=true;
         try{
             subscribeExtraDiagnostics();
             int direct=decodeBattery(probe("Battery",new byte[]{0x10,(byte)0xff,0x50,(byte)0xf1},report));
-            probe("Status",new byte[]{0x10,(byte)0xff,0x40},report);
+            int status=decodeStatus(probe("Status",new byte[]{0x10,(byte)0xff,0x40},report));
+            DiscoveryLog.add(context,"Decoded status: "+statusDescription(status));
             int combined=decodeInfoBattery(probe("Device info",new byte[]{0x10,(byte)0xff,0x70},report));
             boolean corroborated=direct>=0&&direct==combined;
             int value=direct>=0&&combined>=0&&direct!=combined?-1:direct;
             DiscoveryLog.add(context,"Decoded vendor battery: "+(direct<0?"unknown":direct+"%")+"; device info field: "+(combined<0?"unknown":combined+"%")+(corroborated?"; readings agree":value<0?"; unavailable or conflicting":"; not cross-checked"));
-            return new VendorReport(report.toString().trim(),value,corroborated);
+            return new VendorReport(report.toString().trim(),value,corroborated,status);
         }finally{recordingDiagnostics=false;diagnosticReplies.clear();notifications.clear();}
     }
     private void subscribeExtraDiagnostics()throws Exception{
@@ -180,6 +181,40 @@ final class PdA4Transport implements AutoCloseable {
             }
             DiscoveryLog.add(context,"Pre-print battery: unavailable or ambiguous; raw replies retained");
             return new BatteryReading(-1,false);
+        }finally{recordingDiagnostics=false;diagnosticReplies.clear();notifications.clear();}
+    }
+    // FF01 single-byte reply to 10 FF 40. 00, 06 and 04 were
+    // observed respectively with ready, cover open and paper removed.
+    // Other flags follow the A4 vendor mapping; not yet physically tested.
+    private static int decodeStatus(java.util.List<DiagnosticReply> replies){
+        int value=-1;
+        for(DiagnosticReply reply:replies){
+            byte[] d=reply.bytes();
+            if(!"FF01".equals(reply.channel())||d.length!=1)continue;
+            int n=d[0]&255;
+            if(value>=0&&value!=n)return -1;
+            value=n;
+        }
+        return value;
+    }
+    static String statusDescription(int status){
+        if(status<0)return "Unavailable or ambiguous";
+        if(status==0)return "Ready";
+        java.util.List<String> flags=new java.util.ArrayList<>();
+        if((status&1)!=0)flags.add("Printer busy");
+        if((status&2)!=0)flags.add("Cover open");
+        if((status&4)!=0)flags.add("Out of paper");
+        if((status&8)!=0)flags.add("Low battery voltage");
+        if((status&16)!=0)flags.add("Print head overheating");
+        if((status&~31)!=0)flags.add(String.format(java.util.Locale.ROOT,"Unknown flags 0x%02X",status&~31));
+        return String.join("; ",flags);
+    }
+    int checkStatusForPrint()throws Exception{
+        recordingDiagnostics=true;
+        try{
+            int status=decodeStatus(probe("Status",new byte[]{0x10,(byte)0xff,0x40},new StringBuilder()));
+            DiscoveryLog.add(context,"Pre-print status: "+statusDescription(status));
+            return status;
         }finally{recordingDiagnostics=false;diagnosticReplies.clear();notifications.clear();}
     }
     // Observed PD-A4 response to 10 FF 50 F1 on FF01: 00 <0..100>.
