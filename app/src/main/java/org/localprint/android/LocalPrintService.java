@@ -149,6 +149,7 @@ public final class LocalPrintService extends PrintService {
                     DiscoveryLog.add(this,"Connecting via Bluetooth");
                     try(PdA4Transport transport=connectForPrint(address,packetSize,cancel)){
                     DiscoveryLog.add(this,"Printer verified; MTU "+transport.mtu()+"; packet "+packetSize+" bytes / "+packetDelay+" ms");
+                    DiscoveryLog.add(this,"Loaded paper width: "+(options.loadedWidthTenths()/10.0)+" mm; "+(options.continuous()==1?"fit to content":"fixed / automatic length"));
                     for(int copy=0;copy<copies;copy++){
                         for(int p=0;p<pages;p++){
                             if(cancel.get())throw new IOException("Cancelled");
@@ -158,7 +159,8 @@ public final class LocalPrintService extends PrintService {
                                 DiscoveryLog.add(this,"PDF page "+(p+1)+": "+page.getWidth()+" × "+page.getHeight()+" pt; Android media "+width+" × "+height+" mils");
                                 raster=PdA4Raster.page(page,width,height,options);
                             }
-                            DiscoveryLog.add(this,"Page "+(p+1)+" rendered: "+raster.length+" raster bytes");
+                            int rasterRows=(raster[6]&255)|((raster[7]&255)<<8);
+                            DiscoveryLog.add(this,"Page "+(p+1)+" rendered: "+raster.length+" raster bytes; length "+(rasterRows/8.0)+" mm");
                             final int done=copy*pages+p,total=pages*copies;
                             stage="Transmitting page "+(p+1);
                             transmissionStarted=true;
@@ -203,6 +205,25 @@ public final class LocalPrintService extends PrintService {
                     transport.connect(address,packetSize);
                 }
             }else DiscoveryLog.add(this,"Pre-print battery monitoring disabled");
+            int status;
+            try{
+                status=transport.checkStatusForPrint();
+            }catch(Exception e){
+                if(cancel.get())throw e;
+                DiscoveryLog.add(this,"Pre-print status query failed: "+e.getMessage()+"; reconnecting without query");
+                transport.close();
+                transport=new PdA4Transport(this,cancel);
+                transport.connect(address,packetSize);
+                status=-1;
+            }
+            // A confirmed hardware fault is different from a user-configured
+            // low charge percentage warning. Stop before sending raster data.
+            if(status>=0&&(status&31)!=0){
+                String reason=PdA4Transport.statusDescription(status);
+                DiscoveryLog.add(this,"Print prevented before transmission: "+reason);
+                throw new IOException(reason+". Correct the printer condition and retry");
+            }
+            if(status<0||(status&~31)!=0)DiscoveryLog.add(this,"Printer readiness not fully known; continuing without a confirmed fault");
             return transport;
         }catch(Exception e){transport.close();throw e;}
     }
