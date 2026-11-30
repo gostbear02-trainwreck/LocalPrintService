@@ -12,7 +12,7 @@ import android.view.View;
 import android.widget.*;
 import java.util.HashSet;
 
-public final class SettingsActivity extends Activity {
+public class SettingsActivity extends Activity {
     private LinearLayout root, results;
     private TextView status;
     private Button scan;
