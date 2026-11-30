@@ -28,6 +28,7 @@ final class Ui {
     }
     static LinearLayout column(Context c){LinearLayout l=new LinearLayout(c);l.setOrientation(LinearLayout.VERTICAL);return l;}
     static LinearLayout screen(Activity a){
+        a.getWindow().setDecorFitsSystemWindows(false);
         ScrollView scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
         LinearLayout root=column(a);int p=dp(a,16);root.setPadding(p,p,p,p);
         scroll.addView(root,new ScrollView.LayoutParams(-1,-2));a.setContentView(scroll);
@@ -61,11 +62,11 @@ final class Ui {
     }
     static Button button(Context c,String title,boolean primary){
         Button b=new Button(c);b.setText(title);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        b.setTextColor(primary?WHITE:ACCENT);b.setMinHeight(dp(c,48));b.setMinimumHeight(dp(c,48));b.setPadding(dp(c,12),dp(c,8),dp(c,12),dp(c,8));
+        b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff8793a2,primary?WHITE:ACCENT}));b.setMinHeight(dp(c,48));b.setMinimumHeight(dp(c,48));b.setPadding(dp(c,12),dp(c,8),dp(c,12),dp(c,8));
         b.setStateListAnimator(null);b.setBackground(ripple(c,primary?ACCENT:WHITE,primary?0:BORDER,12));return b;
     }
     static Button button(LinearLayout parent,String title,boolean primary){Button b=button(parent.getContext(),title,primary);add(parent,b,8);return b;}
-    static void slider(SeekBar s){s.setProgressTintList(ColorStateList.valueOf(ACCENT));s.setThumbTintList(ColorStateList.valueOf(ACCENT));s.setProgressBackgroundTintList(ColorStateList.valueOf(TRACK));s.setMinHeight(dp(s.getContext(),40));}
+    static void slider(SeekBar s){ColorStateList tint=new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xffa7b2c0,ACCENT});s.setProgressTintList(tint);s.setThumbTintList(tint);s.setProgressBackgroundTintList(ColorStateList.valueOf(TRACK));s.setMinHeight(dp(s.getContext(),40));}
     static void input(EditText e){Context c=e.getContext();e.setBackground(shape(c,WHITE,BORDER,12));e.setTextColor(TEXT);e.setPadding(dp(c,12),dp(c,10),dp(c,12),dp(c,10));e.setMinHeight(dp(c,48));}
     static final class Segments extends RadioGroup {
         private final RadioButton[] choices;
@@ -75,7 +76,7 @@ final class Ui {
             choices=new RadioButton[labels.length];
             for(int i=0;i<labels.length;i++){
                 RadioButton b=new RadioButton(c);choices[i]=b;b.setId(View.generateViewId());b.setText(labels[i]);b.setButtonDrawable((android.graphics.drawable.Drawable)null);b.setGravity(Gravity.CENTER);
-                b.setTextSize(14);b.setMinHeight(dp(c,46));b.setMinimumHeight(dp(c,46));b.setPadding(dp(c,4),dp(c,6),dp(c,4),dp(c,6));b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+                b.setTextSize(14);b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(c,46));b.setMinimumHeight(dp(c,46));b.setPadding(dp(c,4),dp(c,6),dp(c,4),dp(c,6));b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
                 StateListDrawable state=new StateListDrawable();state.addState(new int[]{android.R.attr.state_checked},ripple(c,WHITE,BORDER,11));state.addState(new int[]{},ripple(c,TRACK,0,11));b.setBackground(state);
                 b.setTextColor(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{ACCENT,MUTED}));
                 RadioGroup.LayoutParams lp=new RadioGroup.LayoutParams(0,-2,1);lp.leftMargin=dp(c,1);lp.rightMargin=dp(c,1);addView(b,lp);
