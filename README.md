@@ -1,10 +1,8 @@
 # Local Print Service — Android PD-A4 Bluetooth thermal printer driver
 
-> Migration status: This branch contains the sanitized technical documentation. The existing application source and 79-commit sanitized development history are awaiting transfer from the local backup. Source-file links and build instructions describe the existing driver and will become usable once the transfer is complete. The last successful build before migration was 1.0.10.
-
 **Offline, native Android PrintService for the PD-A4 / PD-A4-series portable full-page direct thermal printer (203 dpi), including the tested Gloryang/Jadens-branded PD-A4 hardware.** Prints PDF documents, invoices, receipts and images through Android's system Print menu using Bluetooth Low Energy (BLE), without the manufacturer's companion app, a cloud account, or Internet access.
 
-This experimental repository also documents the printer's observed BLE GATT protocol, vendor-specific commands, ESC/POS-style GS v 0 raster encoding, packet pacing, paper geometry and status responses so developers can reproduce the working driver on other platforms.
+This experimental branch also documents the printer's observed BLE GATT protocol, vendor-specific commands, ESC/POS-style GS v 0 raster encoding, packet pacing, paper geometry and status responses so developers can reproduce the working driver on other platforms.
 
 > Compatibility is based on the tested PD-A4 unit, not a guarantee for every printer sold under the same retail brand. This is an independent implementation, not an official manufacturer driver or a universal ESC/POS driver.
 
@@ -208,7 +206,7 @@ Source under [app/src/main/java/org/localprint/android](app/src/main/java/org/lo
 
 Build with Java 17, Android SDK 35, Gradle 8.9 and Android Gradle Plugin 8.7.3. No Gradle wrapper is currently included. Local build: `gradle :app:assembleDebug`.
 
-On GitHub Actions, select **Build experimental APK** → Run workflow. The workflow always checks out experimental, even if main is selected in the branch menu. Builds are manual; no automatic compilation on commits. Version is 1.0.NN using the workflow run number (local build 1.0.00); versionCode is the run number, minimum 1. Debug signing is automatic. Download the versioned APK from the run's artifacts. Main is reserved for the project overview and manual build workflow, not active app source. On migration to this new repository, the Actions counter starts over; version continuity must be configured before the first new build.
+On GitHub Actions, select **Build experimental APK** → Run workflow. The workflow always checks out experimental, even if main is selected in the branch menu. Builds are manual; no automatic compilation on commits. Version is 1.0.NN, with NN equal to the workflow run number plus 10 to continue the existing development sequence (first run: 1.0.11). The same build number sets versionCode and the APK artifact name. Local builds without the build-number environment variable use version 1.0.00 and versionCode 1. Debug signing is automatic. Download the versioned APK from the run's artifacts. Main is reserved for the project overview and manual build workflow, not active app source.
 
 ## Related independent protocol experiments
 

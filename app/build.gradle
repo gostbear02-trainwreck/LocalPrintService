@@ -1,5 +1,5 @@
 plugins { id 'com.android.application' }
-def buildNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '0').toInteger()
+def buildNumber = (System.getenv('LOCAL_PRINT_BUILD_NUMBER') ?: '0').toInteger()
 def buildVersion = String.format(java.util.Locale.ROOT, '1.0.%02d', buildNumber)
 android {
     namespace 'org.localprint.android'
