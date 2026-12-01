@@ -1,0 +1,18 @@
+plugins { id 'com.android.application' }
+def buildNumber = (System.getenv('LOCAL_PRINT_BUILD_NUMBER') ?: '0').toInteger()
+def buildVersion = String.format(java.util.Locale.ROOT, '1.0.%02d', buildNumber)
+android {
+    namespace 'org.localprint.android'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'org.localprint.android'
+        minSdk 31
+        targetSdk 35
+        versionCode Math.max(1, buildNumber)
+        versionName buildVersion
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
