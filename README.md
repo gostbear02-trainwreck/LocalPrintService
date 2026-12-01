@@ -19,7 +19,9 @@ The purpose is native Android printing without a manufacturer companion app, clo
 
 The experimental README contains setup, printer commands, raster encoding, tested timing, battery and status decoding, privacy details, source navigation and build instructions.
 
-The previous development build 1.0.10 compiled successfully; manual page confirmation and improved BLE connection recovery still need hardware testing. This repository is being initialized with the sanitized development history. Source code and the manual APK build workflow will be available after that history is transferred. No stable signed release is available yet.
+Development build 1.0.10 compiled successfully in the previous repository; manual page confirmation and improved BLE connection recovery still need hardware testing. The application source and development history are available on experimental. No stable signed release is available yet.
+
+To compile an experimental APK, open [Actions](https://github.com/gostbear02-trainwreck/LocalPrintService/actions), select **Build experimental APK**, then **Run workflow**. Builds are manual. Version numbering continues at 1.0.11 for the first run in this repository.
 
 Main is reserved for release documentation and the manual build entry point. Active application development belongs on experimental.
 

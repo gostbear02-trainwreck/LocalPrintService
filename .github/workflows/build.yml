@@ -33,7 +33,9 @@ jobs:
         id: version
         shell: bash
         run: |
-          printf -v version '1.0.%02d' "$GITHUB_RUN_NUMBER"
+          build_number=$((GITHUB_RUN_NUMBER + 10))
+          printf -v version '1.0.%02d' "$build_number"
+          echo "LOCAL_PRINT_BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
           echo "name=$version" >> "$GITHUB_OUTPUT"
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
