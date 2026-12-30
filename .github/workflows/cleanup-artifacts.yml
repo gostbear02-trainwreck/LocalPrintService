@@ -1,0 +1,74 @@
+name: Clean Old Build Artifacts
+on:
+  workflow_dispatch:
+    inputs:
+      delete_all:
+        description: Delete all artifacts
+        type: boolean
+        default: false
+        required: false
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: artifact-cleanup
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Clean build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DELETE_ALL: ${{ inputs.delete_all }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          repo = os.environ["GITHUB_REPOSITORY"]
+          def api(*args):
+              return subprocess.check_output(["gh", "api", *args], text=True)
+          def list_artifacts():
+              pages = json.loads(api("--paginate", "--slurp", f"repos/{repo}/actions/artifacts?per_page=100"))
+              return [a for p in pages for a in p["artifacts"] if not a["expired"]]
+          artifacts = list_artifacts()
+          if os.environ.get("DELETE_ALL") == "true":
+              size = 0
+              for a in artifacts:
+                  print("DELETE", a["id"], a["name"], flush=True)
+                  api("--method", "DELETE", f"repos/{repo}/actions/artifacts/{a['id']}")
+                  size += a["size_in_bytes"]
+              if list_artifacts():
+                  raise SystemExit("Artifacts remain; check for concurrent builds.")
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  f.write(f"Deleted all {len(artifacts)} artifacts ({size:,} bytes).\n")
+              raise SystemExit(0)
+          # This repository has one APK build type (the build workflow checks out
+          # experimental regardless of the branch selected when dispatching it).
+          candidates = [a for a in artifacts if a["name"].startswith("LocalPrintServiceAndroid-") and (a.get("workflow_run") or {}).get("id")]
+          if not candidates:
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  f.write("No live LocalPrintService APK builds found; nothing deleted.\n")
+              raise SystemExit(0)
+          keep_run = max(candidates, key=lambda a: (a["created_at"], a["id"]))["workflow_run"]["id"]
+          known_runs = {a["workflow_run"]["id"] for a in candidates}
+          def retained(a):
+              run = (a.get("workflow_run") or {}).get("id")
+              return run == keep_run or run not in known_runs
+          deleted = size = 0
+          for a in artifacts:
+              if retained(a):
+                  print("KEEP", a["id"], a["name"], flush=True)
+              else:
+                  print("DELETE", a["id"], a["name"], flush=True)
+                  api("--method", "DELETE", f"repos/{repo}/actions/artifacts/{a['id']}")
+                  deleted += 1
+                  size += a["size_in_bytes"]
+          remaining = {a["id"] for a in list_artifacts()}
+          if any(a["id"] not in remaining for a in artifacts if retained(a)):
+              raise SystemExit("A retained artifact is missing.")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(f"Deleted {deleted} artifacts ({size:,} bytes). Retained newest APK build run and unrecognized artifacts.\n")
+          PY
